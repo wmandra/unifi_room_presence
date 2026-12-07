@@ -53,7 +53,7 @@ def _identity(func=None, *args, **kwargs):
     return func
 
 
-_SPECIAL = {"callback": _identity}
+_SPECIAL = {"callback": _identity, "DeviceInfo": dict}
 
 
 class _StubModule(types.ModuleType):

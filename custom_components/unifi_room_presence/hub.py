@@ -349,8 +349,16 @@ class Hub:
 
     def client_raw(self, mac: str) -> dict[str, Any]:
         """Return the controller's data for a client, active or known."""
-        client = self.api.clients.get(mac) or self.api.clients_all.get(mac)
-        return dict(client.raw) if client is not None else {}
+        active = self.api.clients.get(mac)
+        known = self.api.clients_all.get(mac)
+        merged: dict[str, Any] = dict(known.raw) if known is not None else {}
+        if active is not None:
+            # The active list wins, but a missing or empty value (the alias
+            # is often absent there) falls back to what the controller knows.
+            for key, value in active.raw.items():
+                if value not in (None, "") or key not in merged:
+                    merged[key] = value
+        return merged
 
     def client_allowed(self, raw: dict[str, Any]) -> bool:
         """Return True if a client passes the SSID and guest filters."""

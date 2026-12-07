@@ -119,6 +119,48 @@ def test_client_raw_prefers_active_then_known():
     assert hub.client_raw("c") == {}
 
 
+def test_client_raw_falls_back_to_known_for_missing_values():
+    mac = "a"
+    active = _fake_client({"mac": mac, "essid": "Home", "name": "", "ip": "1.2.3.4"})
+    known = _fake_client(
+        {"mac": mac, "name": "Alice - iPhone", "hostname": "iPhone", "essid": "Old"}
+    )
+    hub = _make_hub(clients={mac: active}, clients_all={mac: known})
+    raw = hub.client_raw(mac)
+    assert raw["name"] == "Alice - iPhone"  # empty active value falls back
+    assert raw["hostname"] == "iPhone"  # missing in active
+    assert raw["essid"] == "Home"  # active wins when it has a value
+    assert raw["ip"] == "1.2.3.4"
+    # Falsy but meaningful values from the active list are kept.
+    active = _fake_client({"mac": mac, "is_guest": False})
+    known = _fake_client({"mac": mac, "is_guest": True})
+    hub = _make_hub(clients={mac: active}, clients_all={mac: known})
+    assert hub.client_raw(mac)["is_guest"] is False
+
+
+def test_same_hostname_different_macs_get_separate_trackers():
+    tracker_mod = _load("device_tracker")
+    macs = ["aa:aa:aa:aa:aa:01", "aa:aa:aa:aa:aa:02"]
+    clients = {m: _fake_client({"mac": m, "hostname": "iPhone"}) for m in macs}
+    hub = _make_hub(clients=clients)
+    trackers = [tracker_mod.ClientTracker(hub, m) for m in macs]
+    assert trackers[0]._attr_unique_id != trackers[1]._attr_unique_id
+    names = {t._attr_device_info["name"] for t in trackers}
+    assert names == {"iPhone"}
+    connections = {tuple(t._attr_device_info["connections"])[0] for t in trackers}
+    assert len(connections) == 2
+
+
+def test_device_name_prefers_alias_from_known_data():
+    tracker_mod = _load("device_tracker")
+    mac = "aa:aa:aa:aa:aa:01"
+    active = _fake_client({"mac": mac, "hostname": "iPhone"})
+    known = _fake_client({"mac": mac, "name": "Bill - iPhone Air"})
+    hub = _make_hub(clients={mac: active}, clients_all={mac: known})
+    tracker = tracker_mod.ClientTracker(hub, mac)
+    assert tracker._attr_device_info["name"] == "Bill - iPhone Air"
+
+
 def test_hub_guest_rules():
     mac = "aa:bb:cc:dd:ee:ff"
     flagged = _fake_client({"is_guest": True})
