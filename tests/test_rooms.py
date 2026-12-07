@@ -33,7 +33,7 @@ rooms:
     single_occupancy: true
     ap_priority: {primary: [master bedroom], secondary: [back room, hallway]}
   dining room:
-    special_purpose: {active_when: binary_sensor.family_holiday, gathers_in: great room}
+    special_purpose: {active_when: binary_sensor.family_holiday, gathers_in: great room, gathers_from: [hallway, front foyer]}
   stairs:
 """
 
@@ -59,7 +59,7 @@ def test_parse_the_example():
     assert bath.ap_secondary == ("back room", "hallway")
     dining = cfg.get("dining room")
     assert dining.special_purpose == rooms.SpecialPurpose(
-        "binary_sensor.family_holiday", "great room"
+        "binary_sensor.family_holiday", "great room", ("hallway", "front foyer")
     )
     stairs = cfg.get("stairs")
     assert stairs == rooms.RoomConfig(name="stairs")

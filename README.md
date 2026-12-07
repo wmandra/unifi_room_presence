@@ -72,6 +72,7 @@ unifi_room_presence:
       special_purpose:
         active_when: binary_sensor.holiday
         gathers_in: great room
+        gathers_from: [hallway, front foyer]
     stairs:                      # a room with only a sensor: a gate, nobody is placed here
       occupancy_sensor: binary_sensor.stairs_occupancy
 ```
@@ -81,7 +82,7 @@ unifi_room_presence:
 - `loiter`, `single_occupancy`: flags (default false).
 - `ap_priority`: AP areas that count as nearer to a single occupancy room.
 - `gated_by`: rooms whose sensor must be on to enter or leave the room. An entry is a room name, or `{room, margin, trap_after}` to override the global values for that gate.
-- `special_purpose`: the room only counts while `active_when` is on.
+- `special_purpose`: the room only counts while `active_when` is on. While it is on and nothing else is left, `gathers_in` names the room to place the person in when the candidates include this room or one of `gathers_from`.
 - `hints`: `{entity, state}` pairs that are hard evidence for the room. An unquoted `on` is accepted.
 
 ### Settings (optional)
@@ -148,7 +149,7 @@ For a connected client the Room sensor decides in this order, and the first step
    - A single occupancy room that someone else holds is removed. When two people compete, the one on the access point listed in `ap_priority` wins, then the one already inside, then the stronger signal.
    - One room left: `sensor` (92, a `must_be_on` room), `gate` (70), `pruned` or `single` (85), or `claim` (92, a single occupancy room).
 5. **fallbacks** (`fallback`, 50), only when nothing is left.
-6. **special purpose** (`context`, 79): a room with `special_purpose` is dropped unless its entity is on. While it is on and nothing else is left, a room naming `gathers_in` places the person there.
+6. **special purpose** (`context`, 79): a room with `special_purpose` is dropped unless its entity is on. While it is on and nothing else is left, `gathers_in` places the person there (when the candidates include the room or one named in `gathers_from`).
 7. **loiter**, when nothing is left: a loiter room the client was in less than `loiter_hold` seconds ago is kept (`loiter`, 55); otherwise `no_match`, 0, and the room is unknown.
 8. **habits** (`habit`, 75): rooms in the person's `almost_never` (and `night_avoid` at night) are dropped, never the last room.
 9. **hints** (`hints`, 80): the first room that has `must_be_on` or a matching hint.

@@ -42,7 +42,7 @@ rooms:
   dining room:
     occupancy_sensor: binary_sensor.dining
     must_be_on: true
-    special_purpose: {active_when: binary_sensor.holiday, gathers_in: great room}
+    special_purpose: {active_when: binary_sensor.holiday, gathers_in: great room, gathers_from: [hallway]}
 access_points:
   hallway:
     signal_bands:
@@ -269,3 +269,13 @@ def test_confidence_penalties():
 def test_confidence_never_drops_below_5():
     r = place("hall3", None, tracker_age=2000.0)
     assert r.confidence == 5 and r.basis == "order"
+
+
+def test_gathering_also_starts_from_the_rooms_named_in_gathers_from():
+    on = {"binary_sensor.holiday": "on"}
+    # The hallway needs its sensor, so nothing is left; the dining room is not a
+    # candidate, but the hallway is named in gathers_from.
+    r = place("hall2", -50, states=on)
+    assert (r.room, r.basis, r.confidence) == ("great room", "context", 79)
+    r = place("hall2", -50)
+    assert (r.room, r.basis) == (None, "no_match")

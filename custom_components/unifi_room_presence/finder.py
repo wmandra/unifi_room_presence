@@ -242,7 +242,10 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
         in_pool = [r for r in pool if _key(r) == _key(special.name)]
         if not pool:
             gather = special.special_purpose.gathers_in
-            if active and gather and any(_key(r) == _key(special.name) for r in cands):
+            gather_from = {_key(special.name)} | {
+                _key(r) for r in special.special_purpose.gathers_from
+            }
+            if active and gather and any(_key(r) in gather_from for r in cands):
                 return done(gather, "context")
         elif len(pool) > 1 and not active and in_pool:
             pool = [r for r in pool if _key(r) != _key(special.name)]

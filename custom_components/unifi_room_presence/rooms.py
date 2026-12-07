@@ -37,6 +37,7 @@ CONF_TRAP_AFTER = "trap_after"
 CONF_SPECIAL_PURPOSE = "special_purpose"
 CONF_ACTIVE_WHEN = "active_when"
 CONF_GATHERS_IN = "gathers_in"
+CONF_GATHERS_FROM = "gathers_from"
 CONF_HINTS = "hints"
 CONF_ENTITY = "entity"
 CONF_STATE = "state"
@@ -71,6 +72,7 @@ class SpecialPurpose:
 
     active_when: str
     gathers_in: str | None = None
+    gathers_from: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -198,14 +200,14 @@ def _hints(name: str, items: Any, say: Callable[[str], None]) -> tuple[Hint, ...
 
 
 def _special(name: str, raw: Any, say: Callable[[str], None]) -> SpecialPurpose | None:
-    if not isinstance(raw, Mapping) or set(raw) - {CONF_ACTIVE_WHEN, CONF_GATHERS_IN}:
+    if not isinstance(raw, Mapping) or set(raw) - {CONF_ACTIVE_WHEN, CONF_GATHERS_IN, CONF_GATHERS_FROM}:
         say(f"rooms {name}: special_purpose {raw!r} ignored")
         return None
     entity = _entity(raw.get(CONF_ACTIVE_WHEN), f"{name} active_when", say)
     if entity is None:
         return None
     gathers = str(raw.get(CONF_GATHERS_IN) or "").strip() or None
-    return SpecialPurpose(entity, gathers)
+    return SpecialPurpose(entity, gathers, _names(raw.get(CONF_GATHERS_FROM)))
 
 
 def parse_rooms(
