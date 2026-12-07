@@ -44,6 +44,7 @@ MANUFACTURER = "Ubiquiti Inc."
 KIND_ROOM = "room"
 KIND_DISTANCE = "distance"
 KIND_SIGNAL_CORRECTION = "signal-correction"
+KIND_PEOPLE = "people"
 CLIENT_KINDS = (KIND_ROOM, KIND_DISTANCE, KIND_SIGNAL_CORRECTION)
 
 # Defaults for the per access point distance calibration (the macro's "a"

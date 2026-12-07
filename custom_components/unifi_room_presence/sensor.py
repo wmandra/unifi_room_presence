@@ -30,12 +30,19 @@ from .const import (
     DATA_RADIO,
     DATA_ROOMS,
     DATA_SIGHTINGS,
+    DEFAULT_PATH_LOSS_EXPONENT,
+    DEFAULT_REFERENCE_SIGNAL,
     DOMAIN,
     KIND_DISTANCE,
+    KIND_PEOPLE,
     KIND_ROOM,
+    KIND_SIGNAL_CORRECTION,
+    MANUFACTURER,
     SIGNAL_SIGHTING,
 )
+from .distance import Distance, estimate
 from .hub import Hub
+from .occupants import Observation, occupants
 from .people import PersonConfig
 from .radio import radio_room
 from .rooms import RoomsConfig
@@ -58,6 +65,69 @@ async def async_setup_entry(
         "sensor",
         async_add_entities,
         lambda hub, mac: [ClientRoom(hub, mac), ClientDistance(hub, mac)],
+    )
+    _async_setup_room_people(hass, entry, hub, async_add_entities)
+
+
+def _room_unique_id(area_id: str) -> str:
+    return f"room-{area_id}-{KIND_PEOPLE}"
+
+
+@callback
+def _async_setup_room_people(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    hub: Hub,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Give each configured room that is an Area a device with a People sensor.
+
+    Follows the configuration (after a reload) and the areas: a room appears
+    when its area exists, and goes when it is no longer configured.
+    """
+    added: set[str] = set()
+
+    @callback
+    def _sync(*_: Any) -> None:
+        areas = ar.async_get(hass)
+        rooms: RoomsConfig = hass.data.get(DATA_ROOMS) or RoomsConfig({})
+        wanted = {}
+        for room in rooms:
+            area = areas.async_get_area_by_name(room.name)
+            if area is not None:
+                wanted[area.id] = area
+
+        registry = er.async_get(hass)
+        devices = dr.async_get(hass)
+        for reg in er.async_entries_for_config_entry(registry, entry.entry_id):
+            if reg.domain != "sensor" or not reg.unique_id.startswith("room-"):
+                continue
+            if not reg.unique_id.endswith(f"-{KIND_PEOPLE}"):
+                continue
+            area_id = reg.unique_id[len("room-") : -len(f"-{KIND_PEOPLE}")]
+            if area_id in wanted:
+                continue
+            added.discard(area_id)
+            registry.async_remove(reg.entity_id)
+            if reg.device_id and not er.async_entries_for_device(
+                registry, reg.device_id
+            ):
+                devices.async_remove_device(reg.device_id)
+
+        new = [
+            RoomPeople(hub, area) for area_id, area in wanted.items()
+            if area_id not in added
+        ]
+        added.update(entity.area_id for entity in new)
+        if new:
+            async_add_entities(new)
+
+    _sync()
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, hub.signal_config, _sync)
+    )
+    entry.async_on_unload(
+        hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, _sync)
     )
 
 
@@ -110,7 +180,41 @@ class GuestDevices(SensorEntity):
         self.async_write_ha_state()
 
 
-class ClientRoom(SensorEntity):
+class _ClientLookup:
+    """Finds a client's tracker and its access point, for the sensors on its device."""
+
+    hub: Hub
+    mac: str
+    hass: HomeAssistant
+    registry_entry: er.RegistryEntry | None
+
+    def _tracker_entity_id(self) -> str | None:
+        """Return the entity ID of the device_tracker on this sensor's device."""
+        if self.registry_entry is None or not self.registry_entry.device_id:
+            return None
+        registry = er.async_get(self.hass)
+        for reg in er.async_entries_for_device(
+            registry, self.registry_entry.device_id
+        ):
+            if reg.domain == "device_tracker" and reg.platform == DOMAIN:
+                return reg.entity_id
+        return None
+
+    def _find_ap(self, ap_mac: str) -> tuple[str, str | None] | None:
+        """Return the name and area name of this integration's AP device."""
+        device = dr.async_get(self.hass).async_get_device(
+            identifiers={(DOMAIN, ap_mac)}
+        )
+        if device is None or self.hub.entry.entry_id not in device.config_entries:
+            return None
+        area_name = None
+        if device.area_id:
+            area = ar.async_get(self.hass).async_get_area(device.area_id)
+            area_name = area.name if area else None
+        return (device.name_by_user or device.name or ap_mac, area_name)
+
+
+class ClientRoom(_ClientLookup, SensorEntity):
     """The room a client is in, for now the area of the access point it is on.
 
     The lookup: this sensor's device, its device_tracker, the tracker's
@@ -167,31 +271,6 @@ class ClientRoom(SensorEntity):
         return attributes
 
     # ------------------------------------------------------------ the lookup
-
-    def _tracker_entity_id(self) -> str | None:
-        """Return the entity ID of the device_tracker on this sensor's device."""
-        if self.registry_entry is None or not self.registry_entry.device_id:
-            return None
-        registry = er.async_get(self.hass)
-        for reg in er.async_entries_for_device(
-            registry, self.registry_entry.device_id
-        ):
-            if reg.domain == "device_tracker" and reg.platform == DOMAIN:
-                return reg.entity_id
-        return None
-
-    def _find_ap(self, ap_mac: str) -> tuple[str, str | None] | None:
-        """Return the name and area name of this integration's AP device."""
-        device = dr.async_get(self.hass).async_get_device(
-            identifiers={(DOMAIN, ap_mac)}
-        )
-        if device is None or self.hub.entry.entry_id not in device.config_entries:
-            return None
-        area_name = None
-        if device.area_id:
-            area = ar.async_get(self.hass).async_get_area(device.area_id)
-            area_name = area.name if area else None
-        return (device.name_by_user or device.name or ap_mac, area_name)
 
     def _canonical_area(self, name: str) -> str | None:
         """Return the name of the area called ``name``, or None."""
@@ -301,19 +380,31 @@ class ClientRoom(SensorEntity):
         self._refresh()
 
 
-class ClientDistance(SensorEntity):
-    """Estimated distance from the access point. A stub: always 0."""
+class ClientDistance(_ClientLookup, SensorEntity):
+    """Estimated distance from the access point the client is on.
+
+    From the signal strength with the log-distance model, using the access
+    point's reference signal and path loss exponent and the device's signal
+    correction, which are the number entities. Unknown while the client is not
+    connected or has no signal.
+    """
 
     _attr_should_poll = False
     _attr_has_entity_name = True
     _attr_translation_key = "ap_distance"
     _attr_device_class = SensorDeviceClass.DISTANCE
     _attr_native_unit_of_measurement = UnitOfLength.METERS
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, hub: Hub, mac: str) -> None:
         """Initialize the sensor."""
+        self.hub = hub
+        self.mac = mac
         self._attr_unique_id = f"{mac}-{KIND_DISTANCE}"
         self._attr_device_info = client_device_info(hub, mac)
+        self._result: Distance | None = None
+        self._ap_name: str | None = None
+        self._watched: frozenset[str] = frozenset()
 
     @property
     def available(self) -> bool:
@@ -321,11 +412,204 @@ class ClientDistance(SensorEntity):
         return True
 
     @property
-    def native_value(self) -> float:
-        """Return the distance in metres."""
-        return 0
+    def native_value(self) -> float | None:
+        """Return the distance in metres, or None (shown as unknown)."""
+        return self._result.metres if self._result else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return how reliable the estimate is."""
-        return {"confidence": None}
+        """Return how reliable the estimate is and what it was based on."""
+        result = self._result
+        return {
+            "confidence": result.confidence if result else None,
+            "band": result.band if result else None,
+            "access_point": self._ap_name if result else None,
+            "reference_signal": result.reference if result else None,
+            "path_loss_exponent": result.exponent if result else None,
+        }
+
+    def _number(self, unique_id: str, default: float) -> tuple[float, str | None]:
+        """Return the value of one of this integration's numbers, and its entity ID."""
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            "number", DOMAIN, unique_id
+        )
+        state = self.hass.states.get(entity_id) if entity_id else None
+        try:
+            return float(state.state), entity_id  # type: ignore[union-attr]
+        except (AttributeError, TypeError, ValueError):
+            return default, entity_id
+
+    @callback
+    def _refresh(self) -> bool:
+        """Work the distance out again; return True if anything changed."""
+        tracker_id = self._tracker_entity_id()
+        state = self.hass.states.get(tracker_id) if tracker_id else None
+        result: Distance | None = None
+        ap_name: str | None = None
+        watched: set[str] = set()
+        ap_mac = state.attributes.get("ap_mac") if state else None
+        if state is not None and state.state == "home" and ap_mac:
+            reference, ref_id = self._number(
+                f"{ap_mac}-reference-signal", DEFAULT_REFERENCE_SIGNAL
+            )
+            exponent, exp_id = self._number(
+                f"{ap_mac}-path-loss-exponent", DEFAULT_PATH_LOSS_EXPONENT
+            )
+            correction, cor_id = self._number(
+                f"{self.mac}-{KIND_SIGNAL_CORRECTION}", 0.0
+            )
+            watched = {i for i in (ref_id, exp_id, cor_id) if i}
+            result = estimate(
+                state.attributes.get("signal"),
+                state.attributes.get("radio"),
+                reference,
+                exponent,
+                correction,
+            )
+            found = self._find_ap(ap_mac)
+            ap_name = found[0] if found else None
+        self._watched = frozenset(watched)
+        changed = (result, ap_name) != (self._result, self._ap_name)
+        self._result, self._ap_name = result, ap_name
+        return changed
+
+    @callback
+    def _on_change(self, *_: Any) -> None:
+        if self._refresh():
+            self.async_write_ha_state()
+
+    @callback
+    def _is_watched(self, event_data: Any) -> bool:
+        return event_data["entity_id"] in self._watched
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the tracker and the numbers the estimate uses."""
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, self.hub.signal_client(self.mac), self._on_change
+            )
+        )
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._on_change
+            )
+        )
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED, self._on_change, event_filter=self._is_watched
+            )
+        )
+        self._refresh()
+
+
+class RoomPeople(SensorEntity):
+    """The people in a room: how many, and who as an attribute.
+
+    A person is in the room their most confident tracker's Room sensor says,
+    for every person that has one of this integration's trackers. The room is
+    matched by the name of its area, without regard to case.
+    """
+
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_translation_key = "people"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, hub: Hub, area: ar.AreaEntry) -> None:
+        """Initialize the sensor."""
+        self.hub = hub
+        self.area_id = area.id
+        self._area_name = area.name
+        self._attr_unique_id = _room_unique_id(area.id)
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"room-{area.id}")},
+            name=area.name,
+            manufacturer=MANUFACTURER,
+            model="Room",
+            entry_type=dr.DeviceEntryType.SERVICE,
+            suggested_area=area.name,
+        )
+        self._people: tuple[str, ...] = ()
+
+    @property
+    def available(self) -> bool:
+        """Never unavailable."""
+        return True
+
+    @property
+    def native_value(self) -> int:
+        """Return how many people are in the room."""
+        return len(self._people)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the person entities in the room."""
+        return {"people": list(self._people)}
+
+    def _observations(self) -> list[Observation]:
+        registry = er.async_get(self.hass)
+        found: list[Observation] = []
+        for person in self.hass.states.async_all("person"):
+            for tracker_id in person.attributes.get("device_trackers") or []:
+                tracker = registry.async_get(tracker_id)
+                if tracker is None or tracker.platform != DOMAIN or not tracker.device_id:
+                    continue
+                for reg in er.async_entries_for_device(registry, tracker.device_id):
+                    if (
+                        reg.domain == "sensor"
+                        and reg.platform == DOMAIN
+                        and reg.unique_id.endswith(f"-{KIND_ROOM}")
+                    ):
+                        state = self.hass.states.get(reg.entity_id)
+                        if state is None or state.state in ("unknown", "unavailable"):
+                            continue
+                        found.append(
+                            Observation(
+                                person.entity_id,
+                                state.state,
+                                int(state.attributes.get("confidence") or 0),
+                                state.last_updated.timestamp(),
+                            )
+                        )
+        return found
+
+    @callback
+    def _refresh(self) -> bool:
+        area = ar.async_get(self.hass).async_get_area(self.area_id)
+        if area is not None:
+            self._area_name = area.name
+        people = occupants(self._area_name, self._observations())
+        changed = people != self._people
+        self._people = people
+        return changed
+
+    @callback
+    def _on_change(self, *_: Any) -> None:
+        if self._refresh():
+            self.async_write_ha_state()
+
+    @callback
+    def _is_input(self, event_data: Any) -> bool:
+        entity_id: str = event_data["entity_id"]
+        if entity_id.startswith("person."):
+            return True
+        if not entity_id.startswith("sensor."):
+            return False
+        reg = er.async_get(self.hass).async_get(entity_id)
+        return (
+            reg is not None
+            and reg.platform == DOMAIN
+            and reg.unique_id.endswith(f"-{KIND_ROOM}")
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the people and their Room sensors."""
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED, self._on_change, event_filter=self._is_input
+            )
+        )
+        self.async_on_remove(
+            self.hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, self._on_change)
+        )
+        self._refresh()

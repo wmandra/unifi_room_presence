@@ -37,6 +37,8 @@ MODULES = [
     "room",
     "radio",
     "sightings",
+    "distance",
+    "occupants",
     "client_entities",
     "number",
     "__init__",
@@ -278,7 +280,7 @@ def test_signal_and_rssi_are_unrecorded():
     assert {"signal", "rssi"} <= set(const.CLIENT_CONNECTED_ATTRIBUTES)
 
 
-def test_client_room_and_distance_are_stubs():
+def test_client_room_and_distance_start_unknown():
     sensor_mod = _load("sensor")
     mac = "aa:bb:cc:dd:ee:ff"
     hub = _make_hub(clients={mac: _fake_client({"mac": mac, "name": "Alice - iPhone"})})
@@ -298,8 +300,25 @@ def test_client_room_and_distance_are_stubs():
 
     distance = sensor_mod.ClientDistance(hub, mac)
     assert distance._attr_unique_id == f"{mac}-distance"
-    assert distance.native_value == 0
-    assert distance.extra_state_attributes == {"confidence": None}
+    assert distance.native_value is None
+    assert distance.available is True
+    assert distance.extra_state_attributes == {
+        "confidence": None, "band": None, "access_point": None,
+        "reference_signal": None, "path_loss_exponent": None,
+    }
+
+
+def test_room_people_sensor_starts_empty_on_a_device_of_its_own():
+    sensor_mod = _load("sensor")
+    area = SimpleNamespace(id="area1", name="Kitchen")
+    people = sensor_mod.RoomPeople(_make_hub(), area)
+    assert people._attr_unique_id == "room-area1-people"
+    assert people.native_value == 0 and people.available is True
+    assert people.extra_state_attributes == {"people": []}
+    info = people._attr_device_info
+    assert info["identifiers"] == {("unifi_room_presence", "room-area1")}
+    assert info["name"] == "Kitchen" and info["suggested_area"] == "Kitchen"
+    assert "via_device" not in info
 
 
 def test_room_debug_attributes_show_the_linked_persons_configuration():

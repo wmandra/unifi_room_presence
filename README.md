@@ -25,7 +25,9 @@ The core integration's device trackers expose few attributes, and no new ones ar
 **Client devices and trackers** (one per wireless client)
 - A `device_tracker` entity per client, **disabled by default**. Enable the ones you want in the entity settings and link them to a person. The client's device, named after its alias in the controller, is created when the tracker is enabled. Home or not home follows the controller, with a configurable detection time.
 - While the client is connected the tracker has these attributes: `ap_mac`, `essid`, `radio`, `radio_proto`, `vlan`, `signal`, `rssi`, `authorized`, `is_11r`, `is_guest`, `_is_guest_by_uap`, `qos_policy_applied`, `name`, `oui`, `mac`, `ip`, `host_name` and `guest`. While it is away only `mac`, `name`, `oui` and `guest` remain.
-- Entities on each enabled client's device (placeholders for now, the room-finding code is not in yet): a *Room* sensor (always unknown, with `basis` and `confidence` attributes), an *AP distance* sensor (always 0, with a `confidence` attribute) and a *Signal correction* number in dB (default 0, a per-device adjustment).
+- Entities on each enabled client's device: a *Room* sensor (see below, with `basis` and `confidence` attributes), an *AP distance* sensor and a *Signal correction* number in dB (default 0, a per-device adjustment).
+- A device for each room in your `rooms:` configuration that is also a Home Assistant Area, assigned to that area, with a *People* sensor (see below).
+- On each access point's device: *Reference signal at 1 m* and *Path loss exponent* numbers, the calibration of the distance estimate.
 - `signal` and `rssi` are marked as unrecorded, so they do not grow the database even when the tracker's domain is recorded.
 
 Wired clients are not tracked, and the integration does not create trackers for network devices, switches or ports, and does not control anything on the controller other than reconnecting a client.
@@ -133,6 +135,14 @@ unifi_room_presence:
 - Room order is kept, and room names are free text. A missing signal counts as the strongest band.
 - `fallbacks` are read but not used yet.
 - Until the remaining steps are built, the *Room* sensor takes the first room of the band (basis `order`, confidence 35) and lists them all in `debug_candidates`.
+
+### People in a room
+
+Each room in `rooms:` whose name is an Area gets a device in that area with a *People* sensor. Its state is the number of people in the room, and the attribute `people` lists their person entities. A person is in the room that the *Room* sensor of their most confident tracker reports (the most recently updated one if equal), for every person that has one of this integration's trackers. Room names are compared without regard to case. A room that is only a sensor, such as stairs, gets no device.
+
+### AP distance
+
+The *AP distance* sensor estimates the distance in metres from the access point a client is on: `10 ** ((a - signal) / (10 * n))`, where `a` is the access point's *Reference signal at 1 m* (default -40 dBm) plus the device's *Signal correction*, plus 7 dB on 2.4 GHz, and `n` is the access point's *Path loss exponent* (default 3). The result is kept between 0.9 and 30 m. The attribute `confidence` is `low` on 2.4 GHz, below -67 dBm, or when the estimate went past 30 m, and `ok` otherwise. The sensor is unknown while the client is not connected.
 
 ### Sightings (Face ID and similar)
 

@@ -17,6 +17,9 @@
       },
       "ap_distance": {
         "default": "mdi:signal-distance-variant"
+      },
+      "people": {
+        "default": "mdi:account-multiple"
       }
     },
     "number": {

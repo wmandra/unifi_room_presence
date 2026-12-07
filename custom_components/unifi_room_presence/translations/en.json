@@ -79,6 +79,9 @@
       },
       "ap_distance": {
         "name": "AP distance"
+      },
+      "people": {
+        "name": "People"
       }
     },
     "image": {
