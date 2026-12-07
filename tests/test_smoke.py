@@ -314,7 +314,12 @@ def test_room_people_sensor_starts_empty_on_a_device_of_its_own():
     people = sensor_mod.RoomPeople(_make_hub(), area)
     assert people._attr_unique_id == "room-area1-people"
     assert people.native_value == 0 and people.available is True
-    assert people.extra_state_attributes == {"people": []}
+    rooms_mod = _load("rooms")
+    block = {"rooms": {"kitchen": {"occupancy_sensor": "binary_sensor.kitchen"}, "den": {}}}
+    people.hass = SimpleNamespace(data={sensor_mod.DATA_ROOMS: rooms_mod.parse_rooms(block)})
+    assert people.extra_state_attributes == {"people": [], "occupancy_sensor": "binary_sensor.kitchen"}
+    people.hass = SimpleNamespace(data={})
+    assert people.extra_state_attributes == {"people": [], "occupancy_sensor": None}
     info = people._attr_device_info
     assert info["identifiers"] == {("unifi_room_presence", "room-area1")}
     assert info["name"] == "Kitchen" and info["suggested_area"] == "Kitchen"

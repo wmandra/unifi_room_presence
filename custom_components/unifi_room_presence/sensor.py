@@ -660,8 +660,13 @@ class RoomPeople(SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the person entities in the room."""
-        return {"people": list(self._people)}
+        """Return the person entities in the room and its occupancy sensor."""
+        rooms: RoomsConfig = self.hass.data.get(DATA_ROOMS) or RoomsConfig({})
+        room = rooms.get(self._area_name)
+        return {
+            "people": list(self._people),
+            "occupancy_sensor": room.occupancy_sensor if room else None,
+        }
 
     def _observations(self) -> list[Observation]:
         return _person_observations(self.hass)
