@@ -158,3 +158,24 @@ def test_area_names_match_regardless_of_case():
         {"radio": {"on_2_4ghz": {"access_points": [{"KITCHEN": "Back Yard"}]}}}
     )
     assert run(rules, "ng", "kitchen") == "Back Yard"
+
+
+def test_without_a_default_only_the_listed_access_points_apply():
+    rules = radio.parse_radio(
+        {"radio": {"on_2_4ghz": {"access_points": [{"kitchen": "back yard"}]}}}
+    )
+    assert rules["on_2_4ghz"].default is None
+    assert run(rules, "ng", "Kitchen") == "Back Yard"
+    # Any other access point: the step gives nothing, so later steps run.
+    assert run(rules, "ng", "Dining Room") is None
+    assert run(rules, "ng", "Theater") is None
+    assert run(rules, "ng", None) is None
+
+
+def test_with_a_default_every_other_access_point_gets_it():
+    rules = radio.parse_radio(
+        {"radio": {"on_2_4ghz": {"default": "outside",
+                                 "access_points": [{"kitchen": "back yard"}]}}}
+    )
+    assert run(rules, "ng", "Kitchen") == "Back Yard"
+    assert run(rules, "ng", "Dining Room") == "outside"
