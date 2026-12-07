@@ -82,7 +82,7 @@ target:
 
 ## Using it next to the core UniFi integration
 
-The two can run side by side while you compare them. Home Assistant matches devices by MAC address, so an access point or client that the core integration already created is reused, not duplicated, and an area you assigned to an access point carries over. The new trackers get suffixed entity IDs while the old ones exist. When you are happy, link people to the new trackers (or rename them to the IDs you use today) and remove the core integration.
+The two can run side by side while you compare them. Home Assistant does not merge devices from different integrations. A client or access point that both integrations know about appears as two devices that share a MAC address, shown under "Linked devices" on each device page, and nothing carries over between them: assign areas to the access point devices created by this integration yourself. The new trackers get suffixed entity IDs while the old ones exist. When you are happy, link people to the new trackers (or rename them to the IDs you use today) and remove the core integration.
 
 ## Development
 
