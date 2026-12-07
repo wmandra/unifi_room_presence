@@ -1,0 +1,90 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to the UniFi controller",
+        "description": "Use a local account on the controller. Reconnecting a client needs a role that is allowed to do that.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password",
+          "port": "Port",
+          "verify_ssl": "Verify the SSL certificate"
+        }
+      },
+      "site": {
+        "title": "Choose the site",
+        "data": {
+          "site": "Site"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "The controller refused the saved login.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the controller",
+      "invalid_auth": "Invalid authentication",
+      "no_sites": "The controller reported no sites.",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "This site is already configured",
+      "reauth_successful": "Re-authentication was successful"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "UniFi Room Presence options",
+        "data": {
+          "ssid_filter": "SSIDs to track",
+          "detection_time": "Detection time",
+          "enable_new_trackers": "Enable new trackers",
+          "track_guests": "Track guest devices",
+          "follow_guest_status": "Follow Guest Status",
+          "guest_expiry_days": "Guest expiry"
+        },
+        "data_description": {
+          "ssid_filter": "Only wireless clients on these SSIDs are tracked. Leave empty to track every SSID.",
+          "detection_time": "Seconds without activity before a client counts as away.",
+          "enable_new_trackers": "Newly discovered trackers start disabled. Turn this on to have them start enabled.",
+          "track_guests": "Create trackers for clients the controller flags as guests, and the guest summary entities.",
+          "follow_guest_status": "When on, a client the controller flags as a guest counts as a guest even if its tracker is linked to a person. When off, a tracker linked to a person is never a guest.",
+          "guest_expiry_days": "A guest tracker not seen for this many days is removed."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "controller_connection": {
+        "name": "Controller connection"
+      },
+      "guests_present": {
+        "name": "Guests present"
+      }
+    },
+    "sensor": {
+      "guest_devices": {
+        "name": "Guest devices"
+      }
+    },
+    "image": {
+      "wlan_qr_code": {
+        "name": "QR code"
+      }
+    }
+  },
+  "services": {
+    "reconnect_client": {
+      "name": "Reconnect client",
+      "description": "Asks the controller to disconnect a client so that it reconnects."
+    }
+  }
+}

@@ -1,0 +1,5 @@
+reconnect_client:
+  target:
+    entity:
+      integration: unifi_room_presence
+      domain: device_tracker

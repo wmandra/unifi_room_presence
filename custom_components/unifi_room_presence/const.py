@@ -1,0 +1,53 @@
+"""Constants for UniFi Room Presence."""
+
+from __future__ import annotations
+
+DOMAIN = "unifi_room_presence"
+
+PLATFORMS = ["binary_sensor", "device_tracker", "image", "sensor"]
+
+# Config entry data
+CONF_SITE = "site"
+
+# Options
+CONF_SSID_FILTER = "ssid_filter"
+CONF_DETECTION_TIME = "detection_time"
+CONF_ENABLE_NEW_TRACKERS = "enable_new_trackers"
+CONF_TRACK_GUESTS = "track_guests"
+CONF_FOLLOW_GUEST_STATUS = "follow_guest_status"
+CONF_GUEST_EXPIRY_DAYS = "guest_expiry_days"
+
+DEFAULT_PORT = 443
+DEFAULT_VERIFY_SSL = False
+DEFAULT_DETECTION_TIME = 120
+DEFAULT_ENABLE_NEW_TRACKERS = False
+DEFAULT_TRACK_GUESTS = True
+DEFAULT_FOLLOW_GUEST_STATUS = False
+DEFAULT_GUEST_EXPIRY_DAYS = 14
+
+MANUFACTURER = "Ubiquiti Inc."
+
+# Attributes copied from the controller's client data while a client is
+# connected. Signal and RSSI change often; they are listed as unrecorded on
+# the entity.
+CLIENT_CONNECTED_ATTRIBUTES = (
+    "ap_mac",
+    "authorized",
+    "essid",
+    "is_11r",
+    "is_guest",
+    "_is_guest_by_uap",
+    "qos_policy_applied",
+    "radio",
+    "radio_proto",
+    "rssi",
+    "signal",
+    "vlan",
+)
+# Always present, connected or not.
+CLIENT_STATIC_ATTRIBUTES = ("mac", "name", "oui")
+UNRECORDED_ATTRIBUTES = frozenset({"signal", "rssi"})
+
+# Reconnect backoff for the controller websocket, in seconds.
+RETRY_MIN = 5
+RETRY_MAX = 300

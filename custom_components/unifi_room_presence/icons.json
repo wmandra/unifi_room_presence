@@ -1,0 +1,22 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "guests_present": {
+        "default": "mdi:account-multiple-outline",
+        "state": {
+          "on": "mdi:account-multiple"
+        }
+      }
+    },
+    "sensor": {
+      "guest_devices": {
+        "default": "mdi:cellphone-wireless"
+      }
+    }
+  },
+  "services": {
+    "reconnect_client": {
+      "service": "mdi:wifi-refresh"
+    }
+  }
+}

@@ -1,0 +1,104 @@
+# UniFi Room Presence
+
+A Home Assistant integration that connects to a UniFi Network controller and gives Home Assistant what it needs to work out which room a person is in: a device tracker for every wireless client with the access point, signal strength and band it is using, a device for every access point so each one can be assigned to an area, and a QR code for joining a WLAN.
+
+It talks to the controller directly through [aiounifi](https://github.com/Kane610/aiounifi) and is meant to replace the core UniFi Network integration for people who use it mostly for device trackers.
+
+> **Status:** early version (0.1). It is written against aiounifi 96 and Home Assistant 2026.10 and has been tested with stand-ins for Home Assistant, not yet on a live controller. Please report anything that does not behave.
+
+## Why
+
+The core integration's device trackers expose few attributes, and no new ones are being added. Room-level presence needs the access point a client is attached to and its signal strength. This integration provides them as attributes of the tracker, and keeps the frequently changing ones (signal and RSSI) out of the recorder history.
+
+## What it creates
+
+**Controller device** (one per site)
+- A *Controller connection* diagnostic binary sensor.
+- *Guests present* (binary sensor) and *Guest devices* (sensor: the number of guest devices at home, with their names as an attribute). Only when guest tracking is on.
+
+**Access point devices** (one per access point)
+- Named after the access point, with its MAC address as a connection, model and firmware. Assign each one to an area in Home Assistant. No entities.
+
+**WLAN devices** (one per WLAN with a passphrase)
+- A *QR code* image entity that guests can scan to join. It starts enabled for WLANs the controller marks as guest networks and disabled for the others.
+
+**Client devices and trackers** (one per wireless client)
+- A `device_tracker` entity per client, **disabled by default**. Enable the ones you want in the entity settings and link them to a person. Home or not home follows the controller, with a configurable detection time.
+- While the client is connected the tracker has these attributes: `ap_mac`, `essid`, `radio`, `radio_proto`, `vlan`, `signal`, `rssi`, `authorized`, `is_11r`, `is_guest`, `_is_guest_by_uap`, `qos_policy_applied`, `name`, `oui`, `mac`, `ip`, `host_name` and `guest`. While it is away only `mac`, `name`, `oui` and `guest` remain.
+- `signal` and `rssi` are marked as unrecorded, so they do not grow the database even when the tracker's domain is recorded.
+
+Wired clients are not tracked, and the integration does not create trackers for network devices, switches or ports, and does not control anything on the controller other than reconnecting a client.
+
+## Installation
+
+### HACS
+
+1. In HACS, open the menu, choose *Custom repositories* and add `https://github.com/wmandra/unifi_room_presence` as an *Integration*.
+2. Install *UniFi Room Presence* and restart Home Assistant.
+
+### Manual
+
+Copy `custom_components/unifi_room_presence` into the `custom_components` folder of your Home Assistant configuration and restart.
+
+## Setup
+
+*Settings > Devices & services > Add integration > UniFi Room Presence.*
+
+- **Host, port, username, password**: a local account on the controller. Reconnecting a client needs a role that is allowed to do that; a read-only account will work for everything else.
+- **Verify the SSL certificate**: off by default because controllers usually have a self-signed certificate.
+- If the controller has more than one site you are asked to pick one.
+
+## Options
+
+*Settings > Devices & services > UniFi Room Presence > Configure.*
+
+- **SSIDs to track**: only wireless clients on these SSIDs are tracked. Leave empty to track every SSID.
+- **Detection time** (default 120 s): seconds without activity before a client counts as away.
+- **Enable new trackers** (default off): newly discovered trackers are created disabled. Turn this on to have them start enabled.
+- **Track guest devices** (default on): create trackers for clients the controller flags as guests, and the guest summary entities.
+- **Follow Guest Status** (default off): see below.
+- **Guest expiry** (default 14 days): a guest tracker that has not been seen for this long is removed, together with its device when nothing else uses it.
+
+## Guests
+
+A client is *flagged* as a guest when the controller sets either `is_guest` or `_is_guest_by_uap`. The `guest` attribute of each tracker follows these rules:
+
+- A tracker that is **not linked to a person** is a guest.
+- A tracker that **is linked to a person** is not a guest, unless **Follow Guest Status** is on and the client is flagged. With the option on, the controller's guest status wins even for a linked tracker, which is useful when a person is added to Home Assistant for certain guests.
+
+A tracker counts as linked when its entity is listed in a person's `device_trackers`.
+
+Because new trackers start disabled, a new guest device is tracked only once you enable it or turn on *Enable new trackers*.
+
+## Action
+
+`unifi_room_presence.reconnect_client` asks the controller to disconnect a client so that it reconnects. It targets tracker entities of this integration:
+
+```yaml
+action: unifi_room_presence.reconnect_client
+target:
+  entity_id: device_tracker.alice_phone
+```
+
+## Using it next to the core UniFi integration
+
+The two can run side by side while you compare them. Home Assistant matches devices by MAC address, so an access point or client that the core integration already created is reused, not duplicated, and an area you assigned to an access point carries over. The new trackers get suffixed entity IDs while the old ones exist. When you are happy, link people to the new trackers (or rename them to the IDs you use today) and remove the core integration.
+
+## Development
+
+```
+pip install -r requirements_test.txt
+python -m pytest
+```
+
+The tests cover the guest and timing rules directly and import every module against stand-ins for Home Assistant and aiounifi. They do not replace a run inside Home Assistant.
+
+## License
+
+[MIT](LICENSE)
+
+---
+
+UniFi is a trademark of Ubiquiti Inc. This project is not affiliated with, endorsed by or sponsored by Ubiquiti Inc.
+
+Developed with the assistance of Claude.ai.
