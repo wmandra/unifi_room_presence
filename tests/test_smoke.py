@@ -290,9 +290,7 @@ def test_client_room_and_distance_start_unknown():
     assert room.available is True
     attrs = room.extra_state_attributes
     assert attrs["basis"] is None and attrs["confidence"] == 0
-    assert attrs["debug_ap_mac"] is None
-    assert attrs["debug_person"] is None
-    assert "debug_bedroom" not in attrs  # not linked to a person
+    assert set(attrs) == {"basis", "confidence"}
     assert room._attr_device_info["name"] == "Alice - iPhone"
     assert room._attr_device_info["via_device"] == ("unifi_room_presence", "ctrl")
     (connection,) = room._attr_device_info["connections"]
@@ -316,39 +314,22 @@ def test_room_people_sensor_starts_empty_on_a_device_of_its_own():
     assert people.native_value == 0 and people.available is True
     rooms_mod = _load("rooms")
     block = {"rooms": {"kitchen": {"occupancy_sensor": "binary_sensor.kitchen"}, "den": {}}}
-    people.hass = SimpleNamespace(data={sensor_mod.DATA_ROOMS: rooms_mod.parse_rooms(block)})
-    assert people.extra_state_attributes == {"people": [], "occupancy_sensor": "binary_sensor.kitchen"}
-    people.hass = SimpleNamespace(data={})
-    assert people.extra_state_attributes == {"people": [], "occupancy_sensor": None}
+    states = SimpleNamespace(get=lambda eid: {
+        "person.alice": SimpleNamespace(attributes={"friendly_name": "Alice A"}),
+        "person.bob": None,
+    }.get(eid))
+    people.hass = SimpleNamespace(data={sensor_mod.DATA_ROOMS: rooms_mod.parse_rooms(block)}, states=states)
+    assert people.extra_state_attributes == {
+        "people": [], "names": [], "occupancy_sensor": "binary_sensor.kitchen"}
+    people._people = ("person.alice", "person.bob")
+    assert people.extra_state_attributes["names"] == ["Alice A", "bob"]
+    people._people = ()
+    people.hass = SimpleNamespace(data={}, states=states)
+    assert people.extra_state_attributes["occupancy_sensor"] is None
     info = people._attr_device_info
     assert info["identifiers"] == {("unifi_room_presence", "room-area1")}
     assert info["name"] == "Kitchen" and info["suggested_area"] == "Kitchen"
     assert "via_device" not in info
-
-
-def test_room_debug_attributes_show_the_linked_persons_configuration():
-    sensor_mod = _load("sensor")
-    people_mod = _load("people")
-    room_mod = _load("room")
-    mac = "aa:bb:cc:dd:ee:ff"
-    room = sensor_mod.ClientRoom(_make_hub(), mac)
-    room._result = room_mod.RoomResult("Theater", "11:22", "UAP-Theater")
-    room._person = "person.alice"
-
-    room._config = None  # linked, but no block for this person
-    attrs = room.extra_state_attributes
-    assert attrs["debug_person"] == "person.alice"
-    assert attrs["debug_config_found"] is False
-    assert "debug_bedroom" not in attrs
-    assert room.native_value == "Theater"
-
-    room._config = people_mod.PersonConfig("master bedroom", ("garage",), ("foyer",))
-    attrs = room.extra_state_attributes
-    assert attrs["debug_config_found"] is True
-    assert attrs["debug_bedroom"] == "master bedroom"
-    assert attrs["debug_almost_never"] == ["garage"]
-    assert attrs["debug_night_avoid"] == ["foyer"]
-    assert attrs["debug_ap_device"] == "UAP-Theater"
 
 
 def test_person_for_finds_the_person_listing_the_tracker():
@@ -479,7 +460,7 @@ def test_client_room_sensor_runs_the_finder_end_to_end():
         # The hallway sensor is off and it must be on, so only the den is left.
         assert (room.native_value, room._result.basis) == ("den", "pruned")
         assert room._result.candidates == ("hallway", "den")
-        assert room.extra_state_attributes["debug_candidates"] == ["hallway", "den"]
+        assert set(room.extra_state_attributes) == {"basis", "confidence"}
         assert room._room_since is not None
 
         states["binary_sensor.hall"] = State("on")

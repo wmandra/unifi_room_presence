@@ -143,7 +143,7 @@ For a connected client the Room sensor decides in this order, and the first step
 1. **sighting** (`face`, 95): a fresh `report_sighting` for the person, even if their phone is away.
 2. **not connected**: no room.
 3. **radio rule** (`radio`, 90), if configured.
-4. **access point and signal**: the rooms of the signal band (`debug_candidates`) are narrowed down:
+4. **access point and signal**: the rooms of the signal band are narrowed down:
    - Rooms with `must_be_on` stay only while their occupancy sensor is on.
    - A gated room can only be entered or left while one of its gate rooms has its sensor on, or for `gate_margin` seconds after it turned off. The gates are skipped while the client has no room yet. A person in a closed gated room is held there, until `gate_trap_after` seconds have passed and the evidence no longer includes the room.
    - A single occupancy room that someone else holds is removed. When two people compete, the one on the access point listed in `ap_priority` wins, then the one already inside, then the stronger signal.
@@ -160,7 +160,7 @@ The confidence is reduced by 25 without a signal, 10 within 3 dB of a band edge 
 
 ### People in a room
 
-Each room in `rooms:` whose name is an Area gets a device in that area with a *People* sensor. Its state is the number of people in the room, the attribute `people` lists their person entities, and the attribute `occupancy_sensor` is the room's `occupancy_sensor` from the configuration (empty when it has none). A person is in the room that the *Room* sensor of their most confident tracker reports (the most recently updated one if equal), for every person that has one of this integration's trackers. Room names are compared without regard to case. A room that is only a sensor, such as stairs, gets no device.
+Each room in `rooms:` whose name is an Area gets a device in that area with a *People* sensor. Its state is the number of people in the room, the attribute `people` lists their person entities, `names` their friendly names in the same order, and the attribute `occupancy_sensor` is the room's `occupancy_sensor` from the configuration (empty when it has none). A person is in the room that the *Room* sensor of their most confident tracker reports (the most recently updated one if equal), for every person that has one of this integration's trackers. Room names are compared without regard to case. A room that is only a sensor, such as stairs, gets no device.
 
 ### AP distance
 
@@ -180,7 +180,7 @@ data:
 
 The sighting overrides every other source for that person, including a phone that is not home, until the hold (seconds, default 60) runs out. If several overlap, the newest wins, and an older one that is still fresh takes over again when the newer one ends. Sightings are kept in memory only.
 
-The *Room* sensor on a client's device currently reports, in this order: a fresh sighting, the radio rule, the signal bands, then the area of the access point the client is connected to. It shows the linked person's configuration in `debug_` attributes while this is being built.
+The *Room* sensor on a client's device currently reports, in this order: a fresh sighting, the radio rule, the signal bands, then the area of the access point the client is connected to.
 
 ## Installation
 

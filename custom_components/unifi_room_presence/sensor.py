@@ -256,8 +256,7 @@ class ClientRoom(_ClientLookup, SensorEntity):
     The lookup: this sensor's device, its device_tracker, the tracker's
     ``ap_mac`` (only present while it is connected), the access point device
     of this integration with that MAC, and that device's area name. Each step
-    that finds nothing leaves the state unknown. The ``debug_`` attributes are
-    temporary.
+    that finds nothing leaves the state unknown.
     """
 
     _attr_should_poll = False
@@ -288,24 +287,11 @@ class ClientRoom(_ClientLookup, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return how the room was chosen, and temporary debugging details."""
-        attributes: dict[str, Any] = {
+        """Return how the room was chosen and how sure that is."""
+        return {
             "basis": self._result.basis,
             "confidence": self._result.confidence,
-            "debug_ap_mac": self._result.ap_mac,
-            "debug_ap_device": self._result.ap_name,
-            "debug_person": self._person,
-            "debug_candidates": list(self._result.candidates),
         }
-        if self._person:
-            attributes["debug_sighting"] = self._sighting
-            attributes["debug_config_found"] = self._config is not None
-            if self._config is not None:
-                attributes.update(
-                    {f"debug_{key}": value for key, value in
-                     self._config.as_attributes().items()}
-                )
-        return attributes
 
     # ------------------------------------------------------------ the lookup
 
@@ -660,13 +646,20 @@ class RoomPeople(SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the person entities in the room and its occupancy sensor."""
+        """Return the person entities and their names, and the occupancy sensor."""
         rooms: RoomsConfig = self.hass.data.get(DATA_ROOMS) or RoomsConfig({})
         room = rooms.get(self._area_name)
         return {
             "people": list(self._people),
+            "names": [self._name(person) for person in self._people],
             "occupancy_sensor": room.occupancy_sensor if room else None,
         }
+
+    def _name(self, person: str) -> str:
+        """The friendly name of a person entity, or its id without the domain."""
+        state = self.hass.states.get(person)
+        name = state.attributes.get("friendly_name") if state else None
+        return str(name) if name else person.split(".", 1)[-1]
 
     def _observations(self) -> list[Observation]:
         return _person_observations(self.hass)
