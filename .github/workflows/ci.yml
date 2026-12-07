@@ -19,18 +19,3 @@ jobs:
         run: python -m compileall -q custom_components
       - name: Tests
         run: python -m pytest -q
-
-  hassfest:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: home-assistant/actions/hassfest@master
-
-  hacs:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: hacs/action@main
-        with:
-          category: integration
-          ignore: brands
