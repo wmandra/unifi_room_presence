@@ -30,6 +30,7 @@ import voluptuous as vol
 from .const import (
     CONF_SITE,
     DATA_PEOPLE,
+    DATA_BANDS,
     DATA_RADIO,
     DATA_SIGHTINGS,
     DEFAULT_SIGHTING_HOLD,
@@ -39,6 +40,7 @@ from .const import (
     SERVICE_REPORT_SIGHTING,
     SIGNAL_SIGHTING,
 )
+from .bands import CONF_SIGNAL_BANDS, parse_bands
 from .hub import AUTH_ERRORS, CONNECT_ERRORS, Hub, async_create_api
 from .radio import (
     BAND_KEYS,
@@ -85,6 +87,7 @@ CONFIG_SCHEMA = vol.Schema(
                 vol.Optional(CONF_PEOPLE, default=dict): {
                     cv.entity_domain("person"): vol.Any(None, _PERSON_SCHEMA)
                 },
+                vol.Optional(CONF_SIGNAL_BANDS): {cv.string: vol.Any(None, [dict])},
                 vol.Optional(CONF_RADIO): {
                     vol.In(tuple(BAND_KEYS.values())): vol.Any(None, _BAND)
                 },
@@ -111,6 +114,7 @@ def _load_config(hass: HomeAssistant, block: dict | None) -> None:
     hass.data[DATA_PEOPLE] = parse_people(block)
     rules = parse_radio(block, _LOGGER.warning)
     hass.data[DATA_RADIO] = rules
+    hass.data[DATA_BANDS] = parse_bands(block, _LOGGER.warning)
 
     # An entry naming a missing area is ignored when it is used; say so once.
     areas = ar.async_get(hass)

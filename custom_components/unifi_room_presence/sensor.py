@@ -26,6 +26,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .client_entities import async_setup_client_entities, client_device_info
 from .const import (
     DATA_PEOPLE,
+    DATA_BANDS,
     DATA_RADIO,
     DATA_SIGHTINGS,
     DOMAIN,
@@ -36,6 +37,7 @@ from .const import (
 )
 from .hub import Hub
 from .people import PersonConfig
+from .bands import band_rooms
 from .radio import radio_room
 from .room import RoomResult, find_room
 
@@ -152,6 +154,7 @@ class ClientRoom(SensorEntity):
             "debug_ap_mac": self._result.ap_mac,
             "debug_ap_device": self._result.ap_name,
             "debug_person": self._person,
+            "debug_candidates": list(self._result.candidates),
         }
         if self._person:
             attributes["debug_sighting"] = self._sighting
@@ -224,12 +227,22 @@ class ClientRoom(SensorEntity):
                     sensor_on=self._room_sensor_on,
                 )
 
+        bands = self.hass.data.get(DATA_BANDS) or {}
+        bands_rule = None
+        if bands:
+
+            def bands_rule(ap_area: str | None, signal: float | None) -> tuple[str, ...]:
+                return band_rooms(
+                    bands, ap_area, signal, canonical=self._canonical_area
+                )
+
         result = find_room(
             state.state if state else None,
             state.attributes if state else {},
             self._find_ap,
             sighting_room=sighting,
             radio_rule=radio_rule,
+            band_rooms=bands_rule,
         )
         changed = (result, person, config, sighting) != (
             self._result,

@@ -33,6 +33,7 @@ MODULES = [
     "people",
     "room",
     "radio",
+    "bands",
     "sightings",
     "client_entities",
     "number",

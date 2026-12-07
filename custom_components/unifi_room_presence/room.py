@@ -10,6 +10,7 @@ from typing import Any
 # Confidence (percent) of the steps decided so far, from the macro's table.
 CONFIDENCE_FACE = 95
 CONFIDENCE_RADIO = 90
+CONFIDENCE_ORDER = 35
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class RoomResult:
     ap_name: str | None = None
     basis: str | None = None
     confidence: int = 0
+    candidates: tuple[str, ...] = ()
 
 
 def find_room(
@@ -30,6 +32,7 @@ def find_room(
     *,
     sighting_room: str | None = None,
     radio_rule: Callable[[str | None, str | None], str | None] | None = None,
+    band_rooms: Callable[[str | None, float | None], tuple[str, ...]] | None = None,
 ) -> RoomResult:
     """Return the room of a tracker.
 
@@ -38,7 +41,10 @@ def find_room(
        including a tracker that is not home;
     1. a tracker that is not connected has no room;
     2. the radio rules, if configured (``radio_rule(radio, ap_area)``);
-    then, for now, the area of the access point the tracker is on.
+    3. the signal bands, if configured (``band_rooms(ap_area, signal)``): the
+       candidate rooms; until the later steps exist the first one is taken
+       (basis ``order``);
+    then the area of the access point the tracker is on.
 
     ``find_ap`` takes an AP MAC and returns ``(AP name, area name or None)`` for
     the matching access point device, or None if there is no such device.
@@ -63,5 +69,17 @@ def find_room(
         if room:
             return RoomResult(
                 room, ap_mac, ap_name, basis="radio", confidence=CONFIDENCE_RADIO
+            )
+    if band_rooms is not None:
+        signal = attributes.get("signal")
+        try:
+            signal = None if signal is None else float(signal)
+        except (TypeError, ValueError):
+            signal = None
+        rooms = band_rooms(area, signal)
+        if rooms:
+            return RoomResult(
+                rooms[0], ap_mac, ap_name, basis="order",
+                confidence=CONFIDENCE_ORDER, candidates=rooms,
             )
     return RoomResult(room=area or None, ap_mac=ap_mac, ap_name=ap_name)

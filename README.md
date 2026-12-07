@@ -64,6 +64,24 @@ unifi_room_presence:
 - Each entry reads "access point area: room". The AP is matched by the area you assigned to its device. Both names must be Areas that exist, or the entry is ignored (a warning is logged when the configuration loads).
 - With `must_be_on: true` the room is used only while the room's presence sensor, `binary_sensor.room_presence_<room>`, is on; otherwise the band's `default` applies. It defaults to false.
 
+### Signal bands (optional)
+
+For each access point, the signal strength narrows down which rooms the client can be in. The key is the AP's area.
+
+```yaml
+unifi_room_presence:
+  signal_bands:
+    hallway:
+      - {min: -44, rooms: [hallway, bathroom, master bedroom]}
+      - {min: -60, rooms: [front foyer, front porch]}
+      - {rooms: [front porch, basement]}
+```
+
+- Bands are checked strongest to weakest; the first whose `min` (dBm) the signal reaches is used. An entry without `min` catches everything weaker.
+- Room order is kept, and room names are free text.
+- A missing signal counts as the strongest band.
+- Until the remaining steps are built, the *Room* sensor takes the first room of the band (basis `order`, confidence 35) and lists them all in `debug_candidates`.
+
 ### Sightings (Face ID and similar)
 
 The action `unifi_room_presence.report_sighting` records that a person was seen in a room, for example from a camera automation:
@@ -78,7 +96,7 @@ data:
 
 The sighting overrides every other source for that person, including a phone that is not home, until the hold (seconds, default 60) runs out. If several overlap, the newest wins, and an older one that is still fresh takes over again when the newer one ends. Sightings are kept in memory only.
 
-The *Room* sensor on a client's device currently reports, in this order: a fresh sighting, the radio rule, then the area of the access point the client is connected to. It shows the linked person's configuration in `debug_` attributes while this is being built.
+The *Room* sensor on a client's device currently reports, in this order: a fresh sighting, the radio rule, the signal bands, then the area of the access point the client is connected to. It shows the linked person's configuration in `debug_` attributes while this is being built.
 
 ## Installation
 

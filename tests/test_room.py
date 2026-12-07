@@ -95,3 +95,36 @@ def test_radio_rule_giving_nothing_falls_through_to_the_ap_area():
 def test_no_radio_rule_means_the_step_is_skipped():
     attrs = {"ap_mac": "11:22:33:44:55:66", "radio": "ng"}
     assert room.find_room("home", attrs, _lookup).room == "Theater"
+
+
+def test_signal_bands_pick_first_candidate_with_order_basis():
+    seen = []
+
+    def bands_rule(area, signal):
+        seen.append((area, signal))
+        return ("hallway", "bathroom")
+
+    result = room.find_room(
+        "home", {"ap_mac": "11:22:33:44:55:66", "signal": "-50"}, _lookup,
+        band_rooms=bands_rule,
+    )
+    assert seen == [("Theater", -50.0)]
+    assert (result.room, result.basis, result.confidence) == ("hallway", "order", 35)
+    assert result.candidates == ("hallway", "bathroom")
+
+
+def test_signal_bands_without_a_match_fall_back_to_ap_area():
+    result = room.find_room(
+        "home", {"ap_mac": "11:22:33:44:55:66"}, _lookup,
+        band_rooms=lambda area, signal: (),
+    )
+    assert (result.room, result.basis) == ("Theater", None)
+
+
+def test_radio_rule_beats_signal_bands():
+    result = room.find_room(
+        "home", {"ap_mac": "11:22:33:44:55:66"}, _lookup,
+        radio_rule=lambda radio, area: "outside",
+        band_rooms=lambda area, signal: ("hallway",),
+    )
+    assert result.basis == "radio"
