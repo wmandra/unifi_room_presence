@@ -13,8 +13,11 @@ from homeassistant.components.device_tracker import ScannerEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_platform, entity_registry as er
-from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_platform,
+    entity_registry as er,
+)
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
@@ -82,8 +85,7 @@ class ClientTracker(ScannerEntity):
     """A wireless client of the controller."""
 
     _attr_should_poll = False
-    _attr_has_entity_name = True
-    _attr_name = None
+    _attr_has_entity_name = False
     _unrecorded_attributes = UNRECORDED_ATTRIBUTES
 
     def __init__(self, hub: Hub, mac: str) -> None:
@@ -94,18 +96,43 @@ class ClientTracker(ScannerEntity):
         self._cancel_timer: CALLBACK_TYPE | None = None
         self._last_summary: tuple[bool, bool] | None = None
 
+        # The base class makes the MAC the unique ID and ignores any device
+        # info on the entity (see async_internal_added_to_hass for the device).
         raw = hub.client_raw(mac)
-        self._attr_unique_id = f"{hub.site}-{mac}"
-        self._attr_entity_registry_enabled_default = hub.enable_new_trackers
-        device: DeviceInfo = DeviceInfo(
-            connections={(CONNECTION_NETWORK_MAC, mac)},
-            via_device=(DOMAIN, hub.controller_id),
+        self._attr_name = guest.label(raw, mac) if raw else None
+
+    @property
+    def entity_registry_enabled_default(self) -> bool:
+        """Follow the "Enable new trackers" option.
+
+        The base class enables a tracker only when another integration already
+        has a device with the same MAC, which is not what we want.
+        """
+        return self.hub.enable_new_trackers
+
+    async def async_internal_added_to_hass(self) -> None:
+        """Give an enabled tracker its own device.
+
+        The base class does not let a tracker carry device info. It creates a
+        device only when another integration already knows the MAC, and names
+        it after the host name. Creating the device first gives every enabled
+        tracker one, named after the alias, and linked to the controller.
+        """
+        dev_reg = dr.async_get(self.hass)
+        raw = self.hub.client_raw(self.mac)
+        name = guest.label(raw, self.mac) if raw else None
+        extra: dict[str, Any] = {"name": name} if name else {}
+        device = dev_reg.async_get_or_create(
+            config_entry_id=self.hub.entry.entry_id,
+            connections={(dr.CONNECTION_NETWORK_MAC, self.mac)},
+            via_device=(DOMAIN, self.hub.controller_id),
+            **extra,
         )
-        # Without data for the client (it is away) leave the name alone so a
-        # name set earlier is not overwritten with the MAC.
-        if raw:
-            device["name"] = guest.label(raw, mac)
-        self._attr_device_info = device
+        await super().async_internal_added_to_hass()
+        # The base class names the device from the host name; use the alias.
+        current = dev_reg.async_get(device.id)
+        if name and current is not None and current.name != name:
+            dev_reg.async_update_device(device.id, name=name)
 
     # ----------------------------------------------------------------- state
 

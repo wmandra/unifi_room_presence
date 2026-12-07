@@ -91,10 +91,14 @@ def label(raw: Mapping[str, Any], mac: str) -> str:
 
 
 def mac_from_unique_id(unique_id: str) -> str | None:
-    """Return the MAC from a ``<site>-<mac>`` tracker unique ID."""
-    if not unique_id or "-" not in unique_id:
+    """Return the MAC from a tracker unique ID.
+
+    Home Assistant makes the MAC the unique ID of a scanner entity. A
+    ``<site>-<mac>`` form is accepted too.
+    """
+    if not unique_id:
         return None
-    mac = unique_id.rsplit("-", 1)[1]
+    mac = unique_id.rsplit("-", 1)[-1]
     return mac if mac.count(":") == 5 else None
 
 

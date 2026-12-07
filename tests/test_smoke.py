@@ -144,21 +144,8 @@ def test_same_hostname_different_macs_get_separate_trackers():
     clients = {m: _fake_client({"mac": m, "hostname": "iPhone"}) for m in macs}
     hub = _make_hub(clients=clients)
     trackers = [tracker_mod.ClientTracker(hub, m) for m in macs]
-    assert trackers[0]._attr_unique_id != trackers[1]._attr_unique_id
-    names = {t._attr_device_info["name"] for t in trackers}
-    assert names == {"iPhone"}
-    connections = {tuple(t._attr_device_info["connections"])[0] for t in trackers}
-    assert len(connections) == 2
-
-
-def test_device_name_prefers_alias_from_known_data():
-    tracker_mod = _load("device_tracker")
-    mac = "aa:aa:aa:aa:aa:01"
-    active = _fake_client({"mac": mac, "hostname": "iPhone"})
-    known = _fake_client({"mac": mac, "name": "Bill - iPhone Air"})
-    hub = _make_hub(clients={mac: active}, clients_all={mac: known})
-    tracker = tracker_mod.ClientTracker(hub, mac)
-    assert tracker._attr_device_info["name"] == "Bill - iPhone Air"
+    assert {t.mac_address for t in trackers} == set(macs)
+    assert {t._attr_name for t in trackers} == {"iPhone"}
 
 
 def test_hub_guest_rules():
@@ -255,12 +242,22 @@ def test_tracker_registry_default_follows_option():
     mac = "aa:bb:cc:dd:ee:ff"
     hub = _make_hub(options={"enable_new_trackers": True})
     tracker = tracker_mod.ClientTracker(hub, mac)
-    assert tracker._attr_entity_registry_enabled_default is True
-    assert tracker._attr_unique_id == f"default-{mac}"
+    assert tracker.entity_registry_enabled_default is True
 
     hub = _make_hub()
     tracker = tracker_mod.ClientTracker(hub, mac)
-    assert tracker._attr_entity_registry_enabled_default is False
+    assert tracker.entity_registry_enabled_default is False
+
+
+def test_tracker_name_is_the_alias_when_known():
+    tracker_mod = _load("device_tracker")
+    mac = "aa:bb:cc:dd:ee:ff"
+    active = _fake_client({"mac": mac, "hostname": "iPhone"})
+    known = _fake_client({"mac": mac, "name": "Alice - iPhone"})
+    hub = _make_hub(clients={mac: active}, clients_all={mac: known})
+    assert tracker_mod.ClientTracker(hub, mac)._attr_name == "Alice - iPhone"
+    # Nothing known about the client: no name, so the entity ID uses the MAC.
+    assert tracker_mod.ClientTracker(_make_hub(), mac)._attr_name is None
 
 
 def test_signal_and_rssi_are_unrecorded():

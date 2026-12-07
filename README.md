@@ -23,7 +23,7 @@ The core integration's device trackers expose few attributes, and no new ones ar
 - A *QR code* image entity that guests can scan to join. It starts enabled for WLANs the controller marks as guest networks and disabled for the others.
 
 **Client devices and trackers** (one per wireless client)
-- A `device_tracker` entity per client, **disabled by default**. Enable the ones you want in the entity settings and link them to a person. Home or not home follows the controller, with a configurable detection time.
+- A `device_tracker` entity per client, **disabled by default**. Enable the ones you want in the entity settings and link them to a person. The client's device, named after its alias in the controller, is created when the tracker is enabled. Home or not home follows the controller, with a configurable detection time.
 - While the client is connected the tracker has these attributes: `ap_mac`, `essid`, `radio`, `radio_proto`, `vlan`, `signal`, `rssi`, `authorized`, `is_11r`, `is_guest`, `_is_guest_by_uap`, `qos_policy_applied`, `name`, `oui`, `mac`, `ip`, `host_name` and `guest`. While it is away only `mac`, `name`, `oui` and `guest` remain.
 - `signal` and `rssi` are marked as unrecorded, so they do not grow the database even when the tracker's domain is recorded.
 

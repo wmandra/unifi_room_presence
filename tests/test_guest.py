@@ -150,6 +150,7 @@ def test_label_order():
 @pytest.mark.parametrize(
     ("unique_id", "expected"),
     [
+        ("aa:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff"),
         ("default-aa:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff"),
         ("my-site-name-aa:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff"),
         ("default-connectivity", None),
