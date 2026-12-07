@@ -106,6 +106,16 @@ class RoomsConfig:
         return bool(self.rooms)
 
     @property
+    def entities(self) -> frozenset[str]:
+        """Return every entity the room finder reads: sensors, hints, switches."""
+        found = set(self.sensors)
+        for room in self:
+            found.update(hint.entity for hint in room.hints)
+            if room.special_purpose:
+                found.add(room.special_purpose.active_when)
+        return frozenset(found)
+
+    @property
     def sensors(self) -> frozenset[str]:
         """Return the entity IDs of all occupancy sensors."""
         return frozenset(r.occupancy_sensor for r in self if r.occupancy_sensor)

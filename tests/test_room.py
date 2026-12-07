@@ -97,34 +97,42 @@ def test_no_radio_rule_means_the_step_is_skipped():
     assert room.find_room("home", attrs, _lookup).room == "Theater"
 
 
-def test_signal_bands_pick_first_candidate_with_order_basis():
+def test_placer_decides_and_gets_the_ap_fields_added():
     seen = []
 
-    def bands_rule(area, signal):
+    def placer(area, signal):
         seen.append((area, signal))
-        return ("hallway", "bathroom")
+        return room.RoomResult("hallway", basis="gate", confidence=70, candidates=("hallway", "bathroom"))
 
     result = room.find_room(
-        "home", {"ap_mac": "11:22:33:44:55:66", "signal": "-50"}, _lookup,
-        band_rooms=bands_rule,
+        "home", {"ap_mac": "11:22:33:44:55:66", "signal": "-50"}, _lookup, placer=placer
     )
     assert seen == [("Theater", -50.0)]
-    assert (result.room, result.basis, result.confidence) == ("hallway", "order", 35)
+    assert (result.room, result.basis, result.confidence) == ("hallway", "gate", 70)
+    assert (result.ap_mac, result.ap_name) == ("11:22:33:44:55:66", "UAP-Theater")
     assert result.candidates == ("hallway", "bathroom")
 
 
-def test_signal_bands_without_a_match_fall_back_to_ap_area():
+def test_placer_without_a_signal_gets_none():
+    seen = []
+    room.find_room(
+        "home", {"ap_mac": "11:22:33:44:55:66", "signal": "weak"}, _lookup,
+        placer=lambda area, signal: seen.append(signal),
+    )
+    assert seen == [None]
+
+
+def test_placer_with_nothing_falls_back_to_ap_area():
     result = room.find_room(
-        "home", {"ap_mac": "11:22:33:44:55:66"}, _lookup,
-        band_rooms=lambda area, signal: (),
+        "home", {"ap_mac": "11:22:33:44:55:66"}, _lookup, placer=lambda area, signal: None
     )
     assert (result.room, result.basis) == ("Theater", None)
 
 
-def test_radio_rule_beats_signal_bands():
+def test_radio_rule_beats_the_placer():
     result = room.find_room(
         "home", {"ap_mac": "11:22:33:44:55:66"}, _lookup,
         radio_rule=lambda radio, area: "outside",
-        band_rooms=lambda area, signal: ("hallway",),
+        placer=lambda area, signal: room.RoomResult("hallway"),
     )
     assert result.basis == "radio"

@@ -395,3 +395,91 @@ def test_error_mapping():
     hub_mod = _load("hub")
     assert flow._error_for(hub_mod.AUTH_ERRORS[0]()) == "invalid_auth"
     assert flow._error_for(ValueError("x")) == "unknown"
+
+
+def test_client_room_sensor_runs_the_finder_end_to_end():
+    """The wiring: configuration in hass.data, states, the Room sensor's refresh."""
+    import time as _time
+    from datetime import datetime
+
+    sensor_mod = _load("sensor")
+    rooms_mod = _load("rooms")
+    ap_mod = _load("access_points")
+    settings_mod = _load("settings")
+    people_mod = _load("people")
+    sightings_mod = _load("sightings")
+
+    block = {
+        "rooms": {
+            "hallway": {"occupancy_sensor": "binary_sensor.hall", "must_be_on": True},
+            "den": {},
+        },
+        "access_points": {
+            "hallway": {"signal_bands": [
+                {"min": -50, "rooms": ["hallway", "den"]},
+                {"rooms": ["den"]},
+            ]},
+        },
+    }
+    mac = "aa:bb:cc:dd:ee:ff"
+
+    class State:
+        def __init__(self, state, attributes=None):
+            self.state = state
+            self.attributes = attributes or {}
+            self.last_changed = datetime.fromtimestamp(_time.time() - 100)
+            self.last_updated = datetime.fromtimestamp(_time.time() - 1)
+
+    states = {
+        "device_tracker.alice": State(
+            "home", {"ap_mac": "11:22", "signal": -45, "radio": "na"}
+        ),
+        "binary_sensor.hall": State("off"),
+    }
+
+    class FakeStates:
+        def get(self, entity_id):
+            return states.get(entity_id)
+
+        def async_all(self, domain=None):
+            return []
+
+    class FakeAreas:
+        def async_get_area_by_name(self, name):
+            return SimpleNamespace(name=name.title(), id=name) if name else None
+
+    fake_er = SimpleNamespace(async_get=lambda hass: SimpleNamespace())
+    fake_ar = SimpleNamespace(async_get=lambda hass: FakeAreas())
+    saved = (sensor_mod.ar, sensor_mod.dt_util)
+    sensor_mod.ar = fake_ar
+    sensor_mod.dt_util = SimpleNamespace(now=lambda: datetime(2026, 12, 7, 12, 0))
+    try:
+        hub = _make_hub()
+        room = sensor_mod.ClientRoom(hub, mac)
+        room.hass = SimpleNamespace(
+            states=FakeStates(),
+            data={
+                sensor_mod.DATA_PEOPLE: people_mod.parse_people({}),
+                sensor_mod.DATA_SIGHTINGS: sightings_mod.SightingStore(),
+                sensor_mod.DATA_ROOMS: rooms_mod.parse_rooms(block),
+                sensor_mod.DATA_SETTINGS: settings_mod.parse_settings(block),
+                sensor_mod.DATA_ACCESS_POINTS: ap_mod.parse_access_points(block),
+            },
+        )
+        room._tracker_entity_id = lambda: "device_tracker.alice"
+        room._find_ap = lambda ap_mac: ("UAP-Hall", "Hallway")
+        hub.person_for = lambda tracker_id: None
+
+        assert room._refresh() is True
+        # The hallway sensor is off and it must be on, so only the den is left.
+        assert (room.native_value, room._result.basis) == ("den", "pruned")
+        assert room._result.candidates == ("hallway", "den")
+        assert room.extra_state_attributes["debug_candidates"] == ["hallway", "den"]
+        assert room._room_since is not None
+
+        states["binary_sensor.hall"] = State("on")
+        assert room._refresh() is True
+        assert room.native_value == "hallway" and room._result.basis == "hints"
+        assert room._refresh() is False  # nothing changed
+    finally:
+        sensor_mod.ar, sensor_mod.dt_util = saved

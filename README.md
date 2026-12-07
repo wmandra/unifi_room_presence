@@ -49,7 +49,7 @@ Plain text is fine for room names, no quotes needed. After editing, run the acti
 
 ### Rooms (optional)
 
-Options for each room. A room name is free text, compared without regard to case. Every option is optional, and most are read but not used yet; the *Room* sensor currently uses `occupancy_sensor` and `must_be_on` (for radio rules).
+Options for each room. A room name is free text, compared without regard to case. Every option is optional.
 
 ```yaml
 unifi_room_presence:
@@ -95,7 +95,7 @@ unifi_room_presence:
     loiter_hold: 60
 ```
 
-Seconds, except `night`. The values shown are the defaults.
+Seconds, except `night`. The values shown are the defaults. `night` is when `night_avoid` applies and when a person's own bedroom is the last guess; `gate_margin`, `gate_trap_after` and `loiter_hold` are explained under the Room sensor.
 
 ### Radio rules (optional)
 
@@ -133,8 +133,29 @@ unifi_room_presence:
 
 - Bands are checked strongest to weakest; the first whose `min` (dBm) the signal reaches is used. An entry without `min` catches everything weaker.
 - Room order is kept, and room names are free text. A missing signal counts as the strongest band.
-- `fallbacks` are read but not used yet.
-- Until the remaining steps are built, the *Room* sensor takes the first room of the band (basis `order`, confidence 35) and lists them all in `debug_candidates`.
+- `fallbacks` are added back when nothing else is left (step 5 below).
+
+### The Room sensor
+
+For a connected client the Room sensor decides in this order, and the first step that settles it gives the `basis` and its `confidence`:
+
+1. **sighting** (`face`, 95): a fresh `report_sighting` for the person, even if their phone is away.
+2. **not connected**: no room.
+3. **radio rule** (`radio`, 90), if configured.
+4. **access point and signal**: the rooms of the signal band (`debug_candidates`) are narrowed down:
+   - Rooms with `must_be_on` stay only while their occupancy sensor is on.
+   - A gated room can only be entered or left while one of its gate rooms has its sensor on, or for `gate_margin` seconds after it turned off. The gates are skipped while the client has no room yet. A person in a closed gated room is held there, until `gate_trap_after` seconds have passed and the evidence no longer includes the room.
+   - A single occupancy room that someone else holds is removed. When two people compete, the one on the access point listed in `ap_priority` wins, then the one already inside, then the stronger signal.
+   - One room left: `sensor` (92, a `must_be_on` room), `gate` (70), `pruned` or `single` (85), or `claim` (92, a single occupancy room).
+5. **fallbacks** (`fallback`, 50), only when nothing is left.
+6. **special purpose** (`context`, 79): a room with `special_purpose` is dropped unless its entity is on. While it is on and nothing else is left, a room naming `gathers_in` places the person there.
+7. **loiter**, when nothing is left: a loiter room the client was in less than `loiter_hold` seconds ago is kept (`loiter`, 55); otherwise `no_match`, 0, and the room is unknown.
+8. **habits** (`habit`, 75): rooms in the person's `almost_never` (and `night_avoid` at night) are dropped, never the last room.
+9. **hints** (`hints`, 80): the first room that has `must_be_on` or a matching hint.
+10. The rooms are ranked: the person's own bedroom, then the others, then other people's bedrooms. The first one whose occupancy sensor is on wins (`occupied`, 60), never another person's bedroom. At night the own bedroom is the last guess (`night`, 65).
+11. **order** (35): the first ranked room.
+
+The confidence is reduced by 25 without a signal, 10 within 3 dB of a band edge (not for `sensor` and `claim`), 10 if the tracker has not updated for 15 minutes, and 5 when a gate was skipped for the room chosen. The answer is recalculated when a tracker, a sensor, a hint, a `special_purpose` entity or a room's *People* changes, and every 10 seconds for the steps that depend on time alone. If the AP's area has no `access_points` entry, the area itself is used.
 
 ### People in a room
 

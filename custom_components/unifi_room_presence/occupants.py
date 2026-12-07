@@ -14,10 +14,11 @@ class Observation:
     room: str | None
     confidence: int
     updated: float
+    tracker: str | None = None
 
 
-def winning_rooms(observations: Iterable[Observation]) -> dict[str, str]:
-    """Return each person's room, from their most confident tracker.
+def winners(observations: Iterable[Observation]) -> dict[str, Observation]:
+    """Return each person's most confident observation.
 
     A tracker without a room does not compete. Equal confidence goes to the
     one updated last. A person with no tracker that has a room is left out.
@@ -32,7 +33,12 @@ def winning_rooms(observations: Iterable[Observation]) -> dict[str, str]:
             current.updated,
         ):
             best[item.person] = item
-    return {person: item.room for person, item in best.items() if item.room}
+    return best
+
+
+def winning_rooms(observations: Iterable[Observation]) -> dict[str, str]:
+    """Return each person's room, from their most confident tracker."""
+    return {p: o.room for p, o in winners(observations).items() if o.room}
 
 
 def occupants(room: str, observations: Iterable[Observation]) -> tuple[str, ...]:

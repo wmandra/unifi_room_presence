@@ -1,0 +1,271 @@
+"""Unit tests for the room finder, one step at a time."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import stubs  # noqa: E402
+
+stubs.install()
+
+from custom_components.unifi_room_presence import finder  # noqa: E402
+from custom_components.unifi_room_presence.access_points import parse_access_points  # noqa: E402
+from custom_components.unifi_room_presence.people import PersonConfig  # noqa: E402
+from custom_components.unifi_room_presence.rooms import parse_rooms  # noqa: E402
+from custom_components.unifi_room_presence.settings import parse_settings  # noqa: E402
+
+HOUSE = yaml.safe_load("""
+settings: {gate_margin: 5, gate_trap_after: 600, loiter_hold: 60}
+rooms:
+  hallway: {occupancy_sensor: binary_sensor.hall, must_be_on: true, loiter: true}
+  kitchen: {occupancy_sensor: binary_sensor.kitchen, loiter: true}
+  bathroom:
+    occupancy_sensor: binary_sensor.bath
+    must_be_on: true
+    single_occupancy: true
+    ap_priority: {primary: [hallway], secondary: [kitchen]}
+  wc1: {single_occupancy: true}
+  wc2: {single_occupancy: true}
+  master bedroom:
+    gated_by: [hallway]
+    hints: [{entity: media_player.tv, state: playing}]
+  den: {}
+  stairs: {occupancy_sensor: binary_sensor.stairs}
+  basement: {gated_by: [stairs], loiter: true}
+  dining room:
+    occupancy_sensor: binary_sensor.dining
+    must_be_on: true
+    special_purpose: {active_when: binary_sensor.holiday, gathers_in: great room}
+access_points:
+  hallway:
+    signal_bands:
+      - {min: -50, rooms: [hallway, bathroom, master bedroom]}
+      - {rooms: [hallway, den, basement]}
+    fallbacks: [master bedroom]
+  kitchen:
+    signal_bands:
+      - {min: -60, rooms: [kitchen]}
+      - {rooms: [kitchen, dining room, den]}
+  hall2: {signal_bands: [{rooms: [hallway]}]}
+  zed: {signal_bands: [{rooms: [den, master bedroom]}]}
+  wc: {signal_bands: [{rooms: [wc1, wc2]}]}
+  closet:
+    signal_bands: [{min: -50, rooms: [hallway]}]
+    fallbacks: [den, hallway]
+  attic: {signal_bands: [{min: -50, rooms: [den]}]}
+  dining:
+    signal_bands: [{rooms: [dining room]}]
+  hall3: {signal_bands: [{rooms: [kitchen, dining room, den]}]}
+""")
+AREAS = {"hallway", "kitchen", "hall2", "zed", "wc", "closet", "attic", "dining", "hall3"}
+
+
+def canonical(name):
+    return name.strip().lower() if name and name.strip().lower() in AREAS else None
+
+
+def make(on=(), ages=None, states=None, inside=None, **kw):
+    ages = ages or {}
+    states = states or {}
+    inside = inside or {}
+    cfg = parse_rooms(HOUSE)
+    return finder.Context(
+        rooms=cfg,
+        settings=parse_settings(HOUSE),
+        access_points=parse_access_points(HOUSE),
+        canonical=canonical,
+        sensor_on=lambda room: room in on,
+        sensor_age=lambda room: ages.get(room),
+        entity_state=lambda entity: states.get(entity),
+        inside=lambda room: inside.get(room, []),
+        **kw,
+    )
+
+
+def place(ap, signal, **kw):
+    return finder.place(make(**kw), ap, signal)
+
+
+def test_an_ap_without_configuration_gives_none():
+    assert place("attic2", -40) is None
+    assert place(None, -40) is None
+
+
+def test_a_single_candidate_is_single_and_a_sensor_room_is_sensor():
+    r = place("kitchen", -50)
+    assert (r.room, r.basis, r.confidence) == ("kitchen", "single", 85)
+    r = place("hall2", -50, on={"hallway"})
+    assert (r.room, r.basis, r.confidence) == ("hallway", "sensor", 92)
+
+
+def test_must_be_on_prunes_and_a_closed_gate_with_no_starting_point_is_bypassed():
+    r = place("hallway", -45)
+    assert (r.room, r.basis) == ("master bedroom", "pruned")
+    assert r.confidence == 85 - 5  # the gate was bypassed
+    assert r.candidates == ("hallway", "bathroom", "master bedroom")
+
+
+def test_an_open_gate_lets_the_gated_room_through_and_a_room_with_a_sensor_wins():
+    r = place("hallway", -45, on={"hallway"})
+    assert (r.room, r.basis, r.confidence) == ("hallway", "hints", 80)
+
+
+def test_a_gate_stays_open_for_the_margin_after_its_sensor_turns_off():
+    ctx_kw = dict(current_room="den", current_age=100.0)
+    closed = place("hallway", -45, ages={"hallway": 6.0}, **ctx_kw)
+    assert closed.basis != "pruned" or closed.room != "master bedroom"
+    opened = place("hallway", -45, ages={"hallway": 2.0}, **ctx_kw)
+    assert (opened.room, opened.basis) == ("master bedroom", "pruned")
+
+
+def test_a_closed_gate_blocks_a_person_who_is_elsewhere_and_they_stay_put_if_they_loiter():
+    r = place("hallway", -45, current_room="kitchen", current_age=30.0)
+    assert (r.room, r.basis, r.confidence) == ("kitchen", "loiter", 55)
+    r = place("hallway", -45, current_room="kitchen", current_age=90.0)
+    assert (r.room, r.basis, r.confidence) == (None, "no_match", 0)
+
+
+def test_someone_in_a_gated_room_stays_there_while_the_gate_is_closed():
+    # Still there: the evidence agrees, so it is simply kept.
+    r = place("hallway", -45, current_room="master bedroom", current_age=100.0)
+    assert (r.room, r.basis, r.confidence) == ("master bedroom", "pruned", 85)
+    # The signal weakens and no longer includes the room, but the closed gate holds them.
+    r = place("hallway", -70, current_room="master bedroom", current_age=100.0)
+    assert (r.room, r.basis, r.confidence) == ("master bedroom", "fallback", 50)
+
+
+def test_trap_release_after_the_configured_time():
+    # In the master bedroom 700 s, the evidence no longer includes it (weak signal).
+    held = place("hallway", -70, current_room="master bedroom", current_age=100.0)
+    assert held.room == "master bedroom"
+    freed = place("hallway", -70, current_room="master bedroom", current_age=700.0)
+    assert freed.room == "den" and freed.basis == "order"
+
+
+def test_a_room_that_is_occupied_by_someone_else_is_removed_from_a_single_occupancy_pool():
+    other = finder.Occupant("person.other", "hallway", -60)
+    r = place(
+        "hallway", -45, on={"bathroom"}, person="person.me",
+        inside={"bathroom": [other]},
+    )
+    assert (r.room, r.basis) == ("master bedroom", "pruned")
+    # They are on a nearer AP than the secondary one: the room is kept.
+    far = finder.Occupant("person.other", "kitchen", -60)
+    r = place("hallway", -45, on={"bathroom"}, person="person.me", inside={"bathroom": [far]})
+    assert (r.room, r.basis) == ("bathroom", "hints")
+
+
+def test_a_person_already_inside_keeps_the_room_against_a_weaker_neighbour():
+    me = finder.Occupant("person.me", "hallway", -45)
+    other = finder.Occupant("person.zz", "hallway", -40)
+    # Same AP and rank, I am inside; the other's signal is stronger, so I keep it.
+    r = place("hallway", -45, on={"bathroom"}, person="person.me",
+              inside={"bathroom": [me, other]})
+    assert r.room == "bathroom"
+    weaker = finder.Occupant("person.zz", "hallway", -50)
+    r = place("hallway", -45, on={"bathroom"}, person="person.me",
+              inside={"bathroom": [me, weaker]})
+    assert r.room == "master bedroom"  # the macro's rule: the weaker signal blocks me
+
+
+def test_claiming_the_last_single_room_unless_it_is_avoided():
+    held = finder.Occupant("person.other", "wc", -50)
+    r = place("wc", -50, person="person.me", inside={"wc2": [held]})
+    assert (r.room, r.basis, r.confidence) == ("wc1", "claim", 92)
+    avoiding = PersonConfig(almost_never=("wc1",))
+    r = place("wc", -50, person="person.me", person_config=avoiding,
+              inside={"wc2": [held]})
+    assert (r.room, r.basis, r.confidence) == ("wc1", "order", 35)
+
+
+def test_fallbacks_fill_an_empty_pool_and_skip_rooms_that_need_a_sensor():
+    r = place("closet", -70)  # too weak for the only band
+    assert (r.room, r.basis, r.confidence) == ("den", "fallback", 50)
+
+
+def test_nothing_left_is_no_match():
+    r = place("attic", -70)
+    assert (r.room, r.basis, r.confidence) == (None, "no_match", 0)
+
+
+def test_a_special_purpose_room_is_dropped_unless_its_entity_is_on():
+    r = place("hall3", -50, on={"dining room"})
+    assert (r.room, r.basis) == ("kitchen", "order")
+    r = place("hall3", -50, on={"dining room"}, states={"binary_sensor.holiday": "on"})
+    assert (r.room, r.basis) == ("dining room", "hints")
+
+
+def test_an_empty_pool_on_a_special_day_gathers_in_the_named_room():
+    r = place("dining", -50, states={"binary_sensor.holiday": "on"})
+    assert (r.room, r.basis, r.confidence) == ("great room", "context", 79)
+    r = place("dining", -50)
+    assert (r.room, r.basis) == (None, "no_match")
+
+
+def test_habits_prune_avoided_rooms_but_never_the_last():
+    cfg = PersonConfig(almost_never=("kitchen",))
+    r = place("hall3", -50, person_config=cfg)
+    assert (r.room, r.basis, r.confidence) == ("den", "habit", 75)
+    everything = PersonConfig(almost_never=("kitchen", "den"))
+    r = place("hall3", -50, person_config=everything)
+    assert r.basis == "order"
+
+
+def test_night_avoid_only_applies_at_night():
+    cfg = PersonConfig(night_avoid=("kitchen",))
+    assert place("hall3", -50, person_config=cfg).basis == "order"
+    r = place("hall3", -50, person_config=cfg, night=True)
+    assert (r.room, r.basis) == ("den", "habit")
+
+
+def test_a_hint_entity_in_the_right_state_is_evidence():
+    r = place("zed", -50, states={"media_player.tv": "playing"})
+    assert (r.room, r.basis) == ("master bedroom", "hints")
+    assert r.confidence == 80 - 5  # its gate is closed with no starting point
+    r = place("zed", -50, states={"media_player.tv": "idle"})
+    assert r.basis == "order" and r.room == "den"
+
+
+def test_own_bedroom_is_ranked_first_and_other_peoples_last():
+    cfg = PersonConfig(bedroom="master bedroom")
+    r = place("zed", -50, person_config=cfg, bedrooms=("master bedroom", "den"))
+    assert (r.room, r.basis) == ("master bedroom", "order")
+    cfg = PersonConfig(bedroom="x")
+    r = place("zed", -50, person_config=cfg, bedrooms=("den",))
+    assert r.room == "master bedroom"  # den is someone else's bedroom
+
+
+def test_a_room_with_its_sensor_on_beats_order_but_not_another_persons_bedroom():
+    r = place("hall3", -50, on={"kitchen", "dining room"})
+    assert (r.room, r.basis, r.confidence) == ("kitchen", "occupied", 60)
+    r = place("hall3", -50, on={"kitchen"}, bedrooms=("kitchen",), person_config=PersonConfig())
+    assert r.room == "den"
+
+
+def test_at_night_the_own_bedroom_is_the_last_guess():
+    cfg = PersonConfig(bedroom="den")
+    r = place("hall3", -50, person_config=cfg, night=True, bedrooms=("den",))
+    assert (r.room, r.basis, r.confidence) == ("den", "night", 65)
+
+
+def test_confidence_penalties():
+    base = place("hall3", -50)
+    assert (base.basis, base.confidence) == ("order", 35)
+    assert place("hall3", None).confidence == 35 - 25
+    assert place("hall3", -50, tracker_age=1000.0).confidence == 35 - 10
+    assert place("hall3", -50, tracker_age=900.0).confidence == 35
+    edge = place("hallway", -52)  # within 3 dB below the -50 floor of the band above
+    assert (edge.room, edge.basis, edge.confidence) == ("den", "order", 35 - 10)
+    assert place("hallway", -54).confidence == 35  # 4 dB below: no longer an edge
+
+
+def test_confidence_never_drops_below_5():
+    r = place("hall3", None, tracker_age=2000.0)
+    assert r.confidence == 5 and r.basis == "order"

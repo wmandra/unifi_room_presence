@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from datetime import timedelta
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -20,15 +21,17 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .access_points import band_rooms
 from .client_entities import async_setup_client_entities, client_device_info
 from .const import (
     DATA_ACCESS_POINTS,
     DATA_PEOPLE,
     DATA_RADIO,
     DATA_ROOMS,
+    DATA_SETTINGS,
     DATA_SIGHTINGS,
     DEFAULT_PATH_LOSS_EXPONENT,
     DEFAULT_REFERENCE_SIGNAL,
@@ -42,10 +45,12 @@ from .const import (
 )
 from .distance import Distance, estimate
 from .hub import Hub
-from .occupants import Observation, occupants
+from .finder import Context, Occupant, place
+from .occupants import Observation, occupants, winners
 from .people import PersonConfig
 from .radio import radio_room
 from .rooms import RoomsConfig
+from .settings import Settings
 from .room import RoomResult, find_room
 
 
@@ -71,6 +76,37 @@ async def async_setup_entry(
 
 def _room_unique_id(area_id: str) -> str:
     return f"room-{area_id}-{KIND_PEOPLE}"
+
+
+def _person_observations(hass: HomeAssistant) -> list[Observation]:
+    """Return the Room sensor reading of every tracker of this integration, per person."""
+    registry = er.async_get(hass)
+    found: list[Observation] = []
+    for person in hass.states.async_all("person"):
+        for tracker_id in person.attributes.get("device_trackers") or []:
+            tracker = registry.async_get(tracker_id)
+            if tracker is None or tracker.platform != DOMAIN or not tracker.device_id:
+                continue
+            for reg in er.async_entries_for_device(registry, tracker.device_id):
+                if not (
+                    reg.domain == "sensor"
+                    and reg.platform == DOMAIN
+                    and reg.unique_id.endswith(f"-{KIND_ROOM}")
+                ):
+                    continue
+                state = hass.states.get(reg.entity_id)
+                if state is None or state.state in ("unknown", "unavailable"):
+                    continue
+                found.append(
+                    Observation(
+                        person.entity_id,
+                        state.state,
+                        int(state.attributes.get("confidence") or 0),
+                        state.last_updated.timestamp(),
+                        tracker_id,
+                    )
+                )
+    return found
 
 
 @callback
@@ -238,6 +274,7 @@ class ClientRoom(_ClientLookup, SensorEntity):
         self._person: str | None = None
         self._config: PersonConfig | None = None
         self._sighting: str | None = None
+        self._room_since: float | None = None
 
     @property
     def available(self) -> bool:
@@ -294,13 +331,58 @@ class ClientRoom(_ClientLookup, SensorEntity):
         config = self._rooms().get(room)
         return config is not None and config.must_be_on
 
+    def _sensor_age(self, room: str) -> float | None:
+        """Return seconds since the room's occupancy sensor last changed."""
+        config = self._rooms().get(room)
+        state = (
+            self.hass.states.get(config.occupancy_sensor)
+            if config is not None and config.occupancy_sensor
+            else None
+        )
+        return time.time() - state.last_changed.timestamp() if state else None
+
+    def _entity_state(self, entity_id: str) -> str | None:
+        state = self.hass.states.get(entity_id)
+        return state.state if state else None
+
+    def _inside(self, room: str) -> list[Occupant]:
+        """Return who is in a room (from its People sensor) and where they are on the network."""
+        area = ar.async_get(self.hass).async_get_area_by_name(room)
+        if area is None:
+            return []
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            "sensor", DOMAIN, _room_unique_id(area.id)
+        )
+        state = self.hass.states.get(entity_id) if entity_id else None
+        people = (state.attributes.get("people") if state else None) or []
+        best = winners(_person_observations(self.hass))
+        inside: list[Occupant] = []
+        for person in people:
+            ap_area, signal = None, None
+            observed = best.get(person)
+            tracker = (
+                self.hass.states.get(observed.tracker)
+                if observed and observed.tracker
+                else None
+            )
+            if tracker is not None:
+                found = self._find_ap(tracker.attributes.get("ap_mac") or "")
+                ap_area = found[1] if found else None
+                try:
+                    signal = float(tracker.attributes.get("signal"))
+                except (TypeError, ValueError):
+                    signal = None
+            inside.append(Occupant(person, ap_area, signal))
+        return inside
+
     @callback
     def _refresh(self) -> bool:
         """Look everything up again; return True if anything changed."""
         tracker_id = self._tracker_entity_id()
         state = self.hass.states.get(tracker_id) if tracker_id else None
         person = self.hub.person_for(tracker_id)
-        config = self.hass.data.get(DATA_PEOPLE, {}).get(person) if person else None
+        people = self.hass.data.get(DATA_PEOPLE, {})
+        config = people.get(person) if person else None
         sighting = None
         if person:
             found = self.hass.data[DATA_SIGHTINGS].active(person, time.time())
@@ -319,14 +401,30 @@ class ClientRoom(_ClientLookup, SensorEntity):
                     room_must_be_on=self._room_must_be_on,
                 )
 
-        bands = self.hass.data.get(DATA_ACCESS_POINTS) or {}
-        bands_rule = None
-        if bands:
+        now = time.time()
+        settings = self.hass.data.get(DATA_SETTINGS) or Settings()
+        context = Context(
+            rooms=self._rooms(),
+            settings=settings,
+            access_points=self.hass.data.get(DATA_ACCESS_POINTS) or {},
+            canonical=self._canonical_area,
+            sensor_on=self._room_sensor_on,
+            sensor_age=self._sensor_age,
+            entity_state=self._entity_state,
+            inside=self._inside,
+            person=person,
+            person_config=config,
+            bedrooms=[c.bedroom for c in people.values() if c.bedroom],
+            night=settings.is_night(dt_util.now().time()),
+            current_room=self._result.room,
+            current_age=(now - self._room_since) if self._room_since else None,
+            tracker_age=(
+                now - state.last_updated.timestamp() if state is not None else None
+            ),
+        )
 
-            def bands_rule(ap_area: str | None, signal: float | None) -> tuple[str, ...]:
-                return band_rooms(
-                    bands, ap_area, signal, canonical=self._canonical_area
-                )
+        def placer(ap_area: str | None, signal: float | None) -> RoomResult | None:
+            return place(context, ap_area, signal)
 
         result = find_room(
             state.state if state else None,
@@ -334,7 +432,7 @@ class ClientRoom(_ClientLookup, SensorEntity):
             self._find_ap,
             sighting_room=sighting,
             radio_rule=radio_rule,
-            band_rooms=bands_rule,
+            placer=placer,
         )
         changed = (result, person, config, sighting) != (
             self._result,
@@ -342,6 +440,8 @@ class ClientRoom(_ClientLookup, SensorEntity):
             self._config,
             self._sighting,
         )
+        if result.room != self._result.room:
+            self._room_since = now
         self._result, self._person, self._config = result, person, config
         self._sighting = sighting
         return changed
@@ -353,8 +453,19 @@ class ClientRoom(_ClientLookup, SensorEntity):
             self.async_write_ha_state()
 
     @callback
-    def _is_room_sensor_event(self, event_data: Any) -> bool:
-        return event_data["entity_id"] in self._rooms().sensors
+    def _is_input(self, event_data: Any) -> bool:
+        """Return True for a state change the room finder reads."""
+        entity_id: str = event_data["entity_id"]
+        if entity_id in self._rooms().entities:
+            return True
+        if not entity_id.startswith("sensor."):
+            return False
+        reg = er.async_get(self.hass).async_get(entity_id)
+        return (
+            reg is not None
+            and reg.platform == DOMAIN
+            and reg.unique_id.endswith(f"-{KIND_PEOPLE}")
+        )
 
     async def async_added_to_hass(self) -> None:
         """Follow the tracker, the person links, the configuration and the areas."""
@@ -369,12 +480,18 @@ class ClientRoom(_ClientLookup, SensorEntity):
             )
         for event in (dr.EVENT_DEVICE_REGISTRY_UPDATED, ar.EVENT_AREA_REGISTRY_UPDATED):
             self.async_on_remove(self.hass.bus.async_listen(event, self._on_change))
-        # A radio rule can depend on a room's presence sensor.
+        # Occupancy sensors, hints, the special purpose switches, and who is in
+        # a room can all change the answer.
         self.async_on_remove(
             self.hass.bus.async_listen(
-                EVENT_STATE_CHANGED,
-                self._on_change,
-                event_filter=self._is_room_sensor_event,
+                EVENT_STATE_CHANGED, self._on_change, event_filter=self._is_input
+            )
+        )
+        # Some answers depend on time alone: a gate closing, a loiter running
+        # out, a trap release, the start of night.
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass, self._on_change, timedelta(seconds=10)
             )
         )
         self._refresh()
@@ -547,31 +664,7 @@ class RoomPeople(SensorEntity):
         return {"people": list(self._people)}
 
     def _observations(self) -> list[Observation]:
-        registry = er.async_get(self.hass)
-        found: list[Observation] = []
-        for person in self.hass.states.async_all("person"):
-            for tracker_id in person.attributes.get("device_trackers") or []:
-                tracker = registry.async_get(tracker_id)
-                if tracker is None or tracker.platform != DOMAIN or not tracker.device_id:
-                    continue
-                for reg in er.async_entries_for_device(registry, tracker.device_id):
-                    if (
-                        reg.domain == "sensor"
-                        and reg.platform == DOMAIN
-                        and reg.unique_id.endswith(f"-{KIND_ROOM}")
-                    ):
-                        state = self.hass.states.get(reg.entity_id)
-                        if state is None or state.state in ("unknown", "unavailable"):
-                            continue
-                        found.append(
-                            Observation(
-                                person.entity_id,
-                                state.state,
-                                int(state.attributes.get("confidence") or 0),
-                                state.last_updated.timestamp(),
-                            )
-                        )
-        return found
+        return _person_observations(self.hass)
 
     @callback
     def _refresh(self) -> bool:

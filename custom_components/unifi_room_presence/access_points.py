@@ -108,6 +108,53 @@ def parse_access_points(
     return result
 
 
+@dataclass(frozen=True)
+class BandMatch:
+    """The band a signal falls in, and whether it is close to a band's edge."""
+
+    rooms: tuple[str, ...]
+    edge: bool
+
+
+def lookup(
+    access_points: Mapping[str, AccessPointConfig],
+    ap_area: str | None,
+    *,
+    canonical: Callable[[str], str | None],
+) -> AccessPointConfig | None:
+    """Return the configuration of the AP area, or None.
+
+    ``canonical`` maps an area name to the Home Assistant area name (None if
+    there is no such area).
+    """
+    here = canonical(ap_area) if ap_area else None
+    if here is None:
+        return None
+    for area, config in access_points.items():
+        if canonical(area) == here:
+            return config
+    return None
+
+
+def match_band(config: AccessPointConfig, signal: float | None) -> BandMatch | None:
+    """Return the first band the signal reaches, or None if none.
+
+    A missing signal counts as 0 dBm, the strongest band. The signal is near an
+    edge when it is less than 3 dB above the band's floor, or within 3 dB below
+    the floor of the next stronger band; a lone band has no edge.
+    """
+    level = 0.0 if signal is None else float(signal)
+    bands = config.bands
+    for index, band in enumerate(bands):
+        if band.min is None or level >= band.min:
+            edge = len(bands) > 1 and (
+                (band.min is not None and level - band.min < 3)
+                or (index > 0 and bands[index - 1].min - level <= 3)
+            )
+            return BandMatch(band.rooms, edge)
+    return None
+
+
 def band_rooms(
     access_points: Mapping[str, AccessPointConfig],
     ap_area: str | None,
@@ -117,17 +164,8 @@ def band_rooms(
 ) -> tuple[str, ...]:
     """Return the rooms allowed for a signal on the AP in ``ap_area``.
 
-    Empty if the area has no bands or no band matches. ``canonical`` maps an
-    area name to the Home Assistant area name (None if there is no such area).
+    Empty if the area has no bands or no band matches.
     """
-    here = canonical(ap_area) if ap_area else None
-    if here is None:
-        return ()
-    level = 0.0 if signal is None else float(signal)
-    for area, config in access_points.items():
-        if canonical(area) != here:
-            continue
-        for band in config.bands:
-            if band.min is None or level >= band.min:
-                return band.rooms
-    return ()
+    config = lookup(access_points, ap_area, canonical=canonical)
+    match = match_band(config, signal) if config else None
+    return match.rooms if match else ()
