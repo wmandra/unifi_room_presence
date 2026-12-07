@@ -102,6 +102,14 @@ def mac_from_unique_id(unique_id: str) -> str | None:
     return mac if mac.count(":") == 5 else None
 
 
+def client_unique_id_parts(unique_id: str) -> tuple[str, str] | None:
+    """Split a ``<mac>-<kind>`` unique ID of a client entity, else None."""
+    mac, sep, kind = (unique_id or "").partition("-")
+    if not sep or not kind or mac.count(":") != 5:
+        return None
+    return mac, kind
+
+
 def guest_expired(last_seen: Any, now: float, days: int) -> bool:
     """Return True if a client has not been seen for more than ``days`` days."""
     if not isinstance(last_seen, (int, float)) or last_seen <= 0:

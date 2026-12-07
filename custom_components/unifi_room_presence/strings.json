@@ -73,11 +73,28 @@
     "sensor": {
       "guest_devices": {
         "name": "Guest devices"
+      },
+      "room": {
+        "name": "Room"
+      },
+      "ap_distance": {
+        "name": "AP distance"
       }
     },
     "image": {
       "wlan_qr_code": {
         "name": "QR code"
+      }
+    },
+    "number": {
+      "signal_correction": {
+        "name": "Signal correction"
+      },
+      "reference_signal": {
+        "name": "Reference signal at 1 m"
+      },
+      "path_loss_exponent": {
+        "name": "Path loss exponent"
       }
     }
   },

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "unifi_room_presence"
 
-PLATFORMS = ["binary_sensor", "device_tracker", "image", "sensor"]
+PLATFORMS = ["binary_sensor", "device_tracker", "image", "number", "sensor"]
 
 # Config entry data
 CONF_SITE = "site"
@@ -26,6 +26,19 @@ DEFAULT_FOLLOW_GUEST_STATUS = False
 DEFAULT_GUEST_EXPIRY_DAYS = 14
 
 MANUFACTURER = "Ubiquiti Inc."
+
+# Unique ID kinds of the entities that hang off a client's device. The ID is
+# "<mac>-<kind>"; the tracker itself uses the bare MAC.
+KIND_ROOM = "room"
+KIND_DISTANCE = "distance"
+KIND_SIGNAL_CORRECTION = "signal-correction"
+CLIENT_KINDS = (KIND_ROOM, KIND_DISTANCE, KIND_SIGNAL_CORRECTION)
+
+# Defaults for the per access point distance calibration (the macro's "a"
+# and "n"): the signal measured one metre from the AP, and how quickly the
+# signal falls off with distance.
+DEFAULT_REFERENCE_SIGNAL = -40.0
+DEFAULT_PATH_LOSS_EXPONENT = 3.0
 
 # Attributes copied from the controller's client data while a client is
 # connected. Signal and RSSI change often; they are listed as unrecorded on

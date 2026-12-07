@@ -17,7 +17,7 @@ The core integration's device trackers expose few attributes, and no new ones ar
 - *Guests present* (binary sensor) and *Guest devices* (sensor: the number of guest devices at home, with their names as an attribute). Only when guest tracking is on.
 
 **Access point devices** (one per access point)
-- Named after the access point, with its MAC address as a connection, model and firmware. Assign each one to an area in Home Assistant. No entities.
+- Named after the access point, with its MAC address as a connection, model and firmware. Assign each one to an area in Home Assistant. Two calibration numbers for the distance estimate: *Reference signal at 1 m* (dBm, default -40) and *Path loss exponent* (default 3.0).
 
 **WLAN devices** (one per WLAN with a passphrase)
 - A *QR code* image entity that guests can scan to join. It starts enabled for WLANs the controller marks as guest networks and disabled for the others.
@@ -25,6 +25,7 @@ The core integration's device trackers expose few attributes, and no new ones ar
 **Client devices and trackers** (one per wireless client)
 - A `device_tracker` entity per client, **disabled by default**. Enable the ones you want in the entity settings and link them to a person. The client's device, named after its alias in the controller, is created when the tracker is enabled. Home or not home follows the controller, with a configurable detection time.
 - While the client is connected the tracker has these attributes: `ap_mac`, `essid`, `radio`, `radio_proto`, `vlan`, `signal`, `rssi`, `authorized`, `is_11r`, `is_guest`, `_is_guest_by_uap`, `qos_policy_applied`, `name`, `oui`, `mac`, `ip`, `host_name` and `guest`. While it is away only `mac`, `name`, `oui` and `guest` remain.
+- Entities on each enabled client's device (placeholders for now, the room-finding code is not in yet): a *Room* sensor (always unknown, with `basis` and `confidence` attributes), an *AP distance* sensor (always 0, with a `confidence` attribute) and a *Signal correction* number in dB (default 0, a per-device adjustment).
 - `signal` and `rssi` are marked as unrecorded, so they do not grow the database even when the tracker's domain is recorded.
 
 Wired clients are not tracked, and the integration does not create trackers for network devices, switches or ports, and does not control anything on the controller other than reconnecting a client.

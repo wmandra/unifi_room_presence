@@ -144,6 +144,11 @@ class Hub:
         return f"{DOMAIN}-guests-{self.entry.entry_id}"
 
     @property
+    def signal_tracker_added(self) -> str:
+        """Dispatcher signal: an enabled tracker was added (argument: its MAC)."""
+        return f"{DOMAIN}-tracker-added-{self.entry.entry_id}"
+
+    @property
     def signal_summary(self) -> str:
         """Dispatcher signal: a tracker's home or guest state changed."""
         return f"{DOMAIN}-summary-{self.entry.entry_id}"
@@ -407,6 +412,13 @@ class Hub:
             device_id = reg.device_id
             entity_registry.async_remove(reg.entity_id)
             self.seen_macs.discard(mac)
+            if device_id:
+                # The room, distance and correction entities go with it.
+                for other in er.async_entries_for_device(
+                    entity_registry, device_id, include_disabled_entities=True
+                ):
+                    if other.config_entry_id == self.entry.entry_id:
+                        entity_registry.async_remove(other.entity_id)
             if device_id and not er.async_entries_for_device(
                 entity_registry, device_id, include_disabled_entities=True
             ):

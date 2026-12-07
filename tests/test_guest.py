@@ -163,6 +163,21 @@ def test_mac_from_unique_id(unique_id, expected):
     assert guest.mac_from_unique_id(unique_id) == expected
 
 
+@pytest.mark.parametrize(
+    ("unique_id", "expected"),
+    [
+        ("aa:bb:cc:dd:ee:ff-room", ("aa:bb:cc:dd:ee:ff", "room")),
+        ("aa:bb:cc:dd:ee:ff-signal-correction", ("aa:bb:cc:dd:ee:ff", "signal-correction")),
+        ("aa:bb:cc:dd:ee:ff", None),
+        ("default-guest-devices", None),
+        ("aa:bb:cc:dd:ee:ff-", None),
+        ("", None),
+    ],
+)
+def test_client_unique_id_parts(unique_id, expected):
+    assert guest.client_unique_id_parts(unique_id) == expected
+
+
 # --- expiry -----------------------------------------------------------------
 
 

@@ -30,6 +30,8 @@ MODULES = [
     "binary_sensor",
     "sensor",
     "image",
+    "client_entities",
+    "number",
     "__init__",
 ]
 
@@ -267,6 +269,48 @@ def test_signal_and_rssi_are_unrecorded():
     assert {"signal", "rssi"} <= set(tracker_mod.ClientTracker._unrecorded_attributes)
     # Both are still exposed as attributes while connected.
     assert {"signal", "rssi"} <= set(const.CLIENT_CONNECTED_ATTRIBUTES)
+
+
+def test_client_room_and_distance_are_stubs():
+    sensor_mod = _load("sensor")
+    mac = "aa:bb:cc:dd:ee:ff"
+    hub = _make_hub(clients={mac: _fake_client({"mac": mac, "name": "Alice - iPhone"})})
+    room = sensor_mod.ClientRoom(hub, mac)
+    assert room._attr_unique_id == f"{mac}-room"
+    assert room.native_value is None
+    assert room.available is True
+    assert room.extra_state_attributes == {"basis": None, "confidence": 0}
+    assert room._attr_device_info["name"] == "Alice - iPhone"
+    assert room._attr_device_info["via_device"] == ("unifi_room_presence", "ctrl")
+    (connection,) = room._attr_device_info["connections"]
+    assert connection[1] == mac
+
+    distance = sensor_mod.ClientDistance(hub, mac)
+    assert distance._attr_unique_id == f"{mac}-distance"
+    assert distance.native_value == 0
+    assert distance.extra_state_attributes == {"confidence": None}
+
+
+def test_client_device_info_without_data_has_no_name():
+    entities = _load("client_entities")
+    info = entities.client_device_info(_make_hub(), "aa:bb:cc:dd:ee:ff")
+    assert "name" not in info
+
+
+def test_calibration_defaults():
+    number_mod = _load("number")
+    const = _load("const")
+    mac = "aa:bb:cc:dd:ee:ff"
+    hub = _make_hub()
+    correction = number_mod.ClientSignalCorrection(hub, mac)
+    assert correction.native_value == 0
+    assert correction._attr_unique_id == f"{mac}-signal-correction"
+    ap = "11:22:33:44:55:66"
+    reference = number_mod.ApReferenceSignal(ap)
+    exponent = number_mod.ApPathLossExponent(ap)
+    assert reference.native_value == const.DEFAULT_REFERENCE_SIGNAL
+    assert exponent.native_value == const.DEFAULT_PATH_LOSS_EXPONENT
+    assert reference._attr_unique_id != exponent._attr_unique_id
 
 
 def test_error_mapping():

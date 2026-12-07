@@ -210,6 +210,7 @@ class ClientTracker(ScannerEntity):
         )
         self._recompute()
         self._announce()
+        async_dispatcher_send(self.hass, self.hub.signal_tracker_added, self.mac)
 
     @callback
     def _client_event(self, event: ItemEvent, mac: str) -> None:

@@ -11,6 +11,23 @@
     "sensor": {
       "guest_devices": {
         "default": "mdi:cellphone-wireless"
+      },
+      "room": {
+        "default": "mdi:map-marker-radius"
+      },
+      "ap_distance": {
+        "default": "mdi:signal-distance-variant"
+      }
+    },
+    "number": {
+      "signal_correction": {
+        "default": "mdi:plus-minus-variant"
+      },
+      "reference_signal": {
+        "default": "mdi:signal"
+      },
+      "path_loss_exponent": {
+        "default": "mdi:sine-wave"
       }
     }
   },
