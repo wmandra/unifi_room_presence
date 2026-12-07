@@ -6,15 +6,17 @@ Pure helpers, no Home Assistant imports. The optional block looks like:
       radio:
         on_2_4ghz:
           default: outside
-          access_points:
+          overrides:
             - kitchen: back yard
-              must_be_on: true
+              must_be_on: false
             - dining room: front porch
 
 A band without a block is skipped. Within a band, an entry applies when the
 access point the client is on is in the named area (the key); the value is the
-room it gives. With ``must_be_on`` the room is used only while its room sensor
-is on. Anything else on that band gets ``default``, if there is one.
+room it gives. The room is used only while its occupancy sensor is on when the
+room has ``must_be_on`` (in the ``rooms:`` block), unless the entry sets
+``must_be_on`` itself: ``true`` forces the test, ``false`` skips it. Anything
+else on that band gets ``default``, if there is one.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from typing import Any
 
 CONF_RADIO = "radio"
 CONF_DEFAULT = "default"
-CONF_ACCESS_POINTS = "access_points"
+CONF_OVERRIDES = "overrides"
 CONF_MUST_BE_ON = "must_be_on"
 
 # The controller's name for a radio, and the key of its block.
@@ -34,11 +36,11 @@ BAND_KEYS = {"ng": "on_2_4ghz", "na": "on_5ghz", "6e": "on_6ghz"}
 
 @dataclass(frozen=True)
 class ApRule:
-    """One access point entry."""
+    """One override."""
 
     area: str
     room: str
-    must_be_on: bool = False
+    must_be_on: bool | None = None  # None: the room's own setting
 
 
 @dataclass(frozen=True)
@@ -46,7 +48,7 @@ class BandRule:
     """The rules of one band."""
 
     default: str | None
-    access_points: tuple[ApRule, ...] = ()
+    overrides: tuple[ApRule, ...] = ()
 
 
 def _truthy(value: Any) -> bool:
@@ -70,12 +72,14 @@ def parse_radio(
         default = raw.get(CONF_DEFAULT)
         default = str(default).strip() if default is not None else None
         entries: list[ApRule] = []
-        for item in raw.get(CONF_ACCESS_POINTS) or []:
+        for item in raw.get(CONF_OVERRIDES) or []:
             if not isinstance(item, Mapping):
-                say(f"radio {band}: access point entry {item!r} ignored")
+                say(f"radio {band}: override {item!r} ignored")
                 continue
             item = dict(item)
-            must_be_on = _truthy(item.pop(CONF_MUST_BE_ON, False))
+            must_be_on = (
+                _truthy(item.pop(CONF_MUST_BE_ON)) if CONF_MUST_BE_ON in item else None
+            )
             if len(item) != 1:
                 say(f"radio {band}: entry needs one 'area: room' pair, got {item!r}")
                 continue
@@ -96,22 +100,25 @@ def radio_room(
     *,
     canonical: Callable[[str], str | None],
     sensor_on: Callable[[str], bool],
+    room_must_be_on: Callable[[str], bool] = lambda room: False,
 ) -> str | None:
     """Return the room for a connection, or None if the step does not apply.
 
     ``canonical`` returns the Home Assistant area name for a name, or None if
     there is no such area: entries naming a missing area are ignored.
-    ``sensor_on`` says whether a room's presence sensor is on.
+    ``sensor_on`` says whether a room's occupancy sensor is on, and
+    ``room_must_be_on`` whether the room is configured with ``must_be_on``.
     """
     rule = rules.get(BAND_KEYS.get(radio or "", ""))
     if rule is None:
         return None
     here = canonical(ap_area) if ap_area else None
-    for entry in rule.access_points:
+    for entry in rule.overrides:
         area, room = canonical(entry.area), canonical(entry.room)
         if area is None or room is None or area != here:
             continue
-        if entry.must_be_on and not sensor_on(room):
+        wanted = room_must_be_on(room) if entry.must_be_on is None else entry.must_be_on
+        if wanted and not sensor_on(room):
             return rule.default
         return room
     return rule.default

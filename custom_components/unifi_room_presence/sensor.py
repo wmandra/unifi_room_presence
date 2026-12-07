@@ -20,25 +20,25 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.util import slugify
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .access_points import band_rooms
 from .client_entities import async_setup_client_entities, client_device_info
 from .const import (
+    DATA_ACCESS_POINTS,
     DATA_PEOPLE,
-    DATA_BANDS,
     DATA_RADIO,
+    DATA_ROOMS,
     DATA_SIGHTINGS,
     DOMAIN,
     KIND_DISTANCE,
     KIND_ROOM,
-    ROOM_SENSOR_PREFIX,
     SIGNAL_SIGHTING,
 )
 from .hub import Hub
 from .people import PersonConfig
-from .bands import band_rooms
 from .radio import radio_room
+from .rooms import RoomsConfig
 from .room import RoomResult, find_room
 
 
@@ -198,10 +198,22 @@ class ClientRoom(SensorEntity):
         area = ar.async_get(self.hass).async_get_area_by_name(name)
         return area.name if area else None
 
+    def _rooms(self) -> RoomsConfig:
+        """Return the configured rooms."""
+        return self.hass.data.get(DATA_ROOMS) or RoomsConfig({})
+
     def _room_sensor_on(self, room: str) -> bool:
-        """Return True if the room's presence sensor is on."""
-        state = self.hass.states.get(f"{ROOM_SENSOR_PREFIX}{slugify(room)}")
+        """Return True if the room's occupancy sensor is on."""
+        config = self._rooms().get(room)
+        if config is None or not config.occupancy_sensor:
+            return False
+        state = self.hass.states.get(config.occupancy_sensor)
         return state is not None and state.state == "on"
+
+    def _room_must_be_on(self, room: str) -> bool:
+        """Return True if the room is configured with must_be_on."""
+        config = self._rooms().get(room)
+        return config is not None and config.must_be_on
 
     @callback
     def _refresh(self) -> bool:
@@ -225,9 +237,10 @@ class ClientRoom(SensorEntity):
                     ap_area,
                     canonical=self._canonical_area,
                     sensor_on=self._room_sensor_on,
+                    room_must_be_on=self._room_must_be_on,
                 )
 
-        bands = self.hass.data.get(DATA_BANDS) or {}
+        bands = self.hass.data.get(DATA_ACCESS_POINTS) or {}
         bands_rule = None
         if bands:
 
@@ -260,10 +273,9 @@ class ClientRoom(SensorEntity):
         if self._refresh():
             self.async_write_ha_state()
 
-    @staticmethod
     @callback
-    def _is_room_sensor_event(event_data: Any) -> bool:
-        return str(event_data["entity_id"]).startswith(ROOM_SENSOR_PREFIX)
+    def _is_room_sensor_event(self, event_data: Any) -> bool:
+        return event_data["entity_id"] in self._rooms().sensors
 
     async def async_added_to_hass(self) -> None:
         """Follow the tracker, the person links, the configuration and the areas."""

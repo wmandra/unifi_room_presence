@@ -27,11 +27,14 @@ from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
+from .access_points import CONF_ACCESS_POINTS, parse_access_points
 from .const import (
     CONF_SITE,
+    DATA_ACCESS_POINTS,
     DATA_PEOPLE,
-    DATA_BANDS,
     DATA_RADIO,
+    DATA_ROOMS,
+    DATA_SETTINGS,
     DATA_SIGHTINGS,
     DEFAULT_SIGHTING_HOLD,
     DOMAIN,
@@ -40,15 +43,16 @@ from .const import (
     SERVICE_REPORT_SIGHTING,
     SIGNAL_SIGHTING,
 )
-from .bands import CONF_SIGNAL_BANDS, parse_bands
 from .hub import AUTH_ERRORS, CONNECT_ERRORS, Hub, async_create_api
 from .radio import (
     BAND_KEYS,
-    CONF_ACCESS_POINTS,
     CONF_DEFAULT,
+    CONF_OVERRIDES,
     CONF_RADIO,
     parse_radio,
 )
+from .rooms import CONF_ROOMS, parse_rooms
+from .settings import CONF_SETTINGS, parse_settings
 from .sightings import SightingStore
 from .people import (
     CONF_ALMOST_NEVER,
@@ -77,7 +81,7 @@ _BAND = vol.Schema(
         vol.Optional(CONF_DEFAULT): vol.Any(None, cv.string),
         # Entries are checked in parse_radio: one "area: room" pair each, plus
         # an optional must_be_on.
-        vol.Optional(CONF_ACCESS_POINTS, default=list): [dict],
+        vol.Optional(CONF_OVERRIDES, default=list): [dict],
     }
 )
 CONFIG_SCHEMA = vol.Schema(
@@ -87,7 +91,14 @@ CONFIG_SCHEMA = vol.Schema(
                 vol.Optional(CONF_PEOPLE, default=dict): {
                     cv.entity_domain("person"): vol.Any(None, _PERSON_SCHEMA)
                 },
-                vol.Optional(CONF_SIGNAL_BANDS): {cv.string: vol.Any(None, [dict])},
+                # The options of rooms and access points, and the settings, are
+                # checked one by one in their parse functions, which warn about
+                # and skip what they cannot use.
+                vol.Optional(CONF_SETTINGS): vol.Any(None, dict),
+                vol.Optional(CONF_ROOMS): vol.Any(None, {cv.string: vol.Any(None, dict)}),
+                vol.Optional(CONF_ACCESS_POINTS): vol.Any(
+                    None, {cv.string: vol.Any(None, dict)}
+                ),
                 vol.Optional(CONF_RADIO): {
                     vol.In(tuple(BAND_KEYS.values())): vol.Any(None, _BAND)
                 },
@@ -114,12 +125,16 @@ def _load_config(hass: HomeAssistant, block: dict | None) -> None:
     hass.data[DATA_PEOPLE] = parse_people(block)
     rules = parse_radio(block, _LOGGER.warning)
     hass.data[DATA_RADIO] = rules
-    hass.data[DATA_BANDS] = parse_bands(block, _LOGGER.warning)
+    hass.data[DATA_SETTINGS] = parse_settings(block, _LOGGER.warning)
+    rooms = parse_rooms(block, _LOGGER.warning)
+    hass.data[DATA_ROOMS] = rooms
+    access_points = parse_access_points(block, _LOGGER.warning)
+    hass.data[DATA_ACCESS_POINTS] = access_points
 
     # An entry naming a missing area is ignored when it is used; say so once.
     areas = ar.async_get(hass)
     for band, rule in rules.items():
-        for entry in rule.access_points:
+        for entry in rule.overrides:
             for name in (entry.area, entry.room):
                 if areas.async_get_area_by_name(name) is None:
                     _LOGGER.warning(
@@ -130,6 +145,31 @@ def _load_config(hass: HomeAssistant, block: dict | None) -> None:
                         entry.area,
                         entry.room,
                     )
+            if entry.must_be_on:
+                config = rooms.get(entry.room)
+                if config is None or not config.occupancy_sensor:
+                    _LOGGER.warning(
+                        "radio %s: %r needs its occupancy sensor but %r has no "
+                        "occupancy_sensor in rooms, so the entry never applies",
+                        band,
+                        entry.room,
+                        entry.room,
+                    )
+
+    for area in access_points:
+        if areas.async_get_area_by_name(area) is None:
+            _LOGGER.warning(
+                "access_points: there is no area named %r, so its entry is ignored",
+                area,
+            )
+    for room in rooms:
+        for gate in room.gated_by:
+            if rooms.get(gate.room) is None:
+                _LOGGER.warning(
+                    "rooms %s: gated_by %r is not in rooms, so it has no sensor",
+                    room.name,
+                    gate.room,
+                )
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

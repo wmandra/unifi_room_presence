@@ -45,6 +45,56 @@ unifi_room_presence:
 
 Plain text is fine for room names, no quotes needed. After editing, run the action `unifi_room_presence.reload` to re-read the block without a restart. A person without a block gets no bedroom and empty lists.
 
+### Rooms (optional)
+
+Options for each room. A room name is free text, compared without regard to case. Every option is optional, and most are read but not used yet; the *Room* sensor currently uses `occupancy_sensor` and `must_be_on` (for radio rules).
+
+```yaml
+unifi_room_presence:
+  rooms:
+    basement:
+      occupancy_sensor: binary_sensor.basement_occupancy
+      must_be_on: true
+      loiter: true
+      gated_by: [stairs]
+      hints:
+        - {entity: binary_sensor.basement_occupancy, state: "on"}
+    master bathroom:
+      occupancy_sensor: binary_sensor.master_bathroom_occupancy
+      single_occupancy: true
+      gated_by: [master bedroom]
+      ap_priority:
+        primary: [master bedroom]
+        secondary: [back room, hallway]
+    dining room:
+      special_purpose:
+        active_when: binary_sensor.holiday
+        gathers_in: great room
+    stairs:                      # a room with only a sensor: a gate, nobody is placed here
+      occupancy_sensor: binary_sensor.stairs_occupancy
+```
+
+- `occupancy_sensor`: the entity that says the room is occupied.
+- `must_be_on` (default false): the room is only a candidate while its occupancy sensor is on.
+- `loiter`, `single_occupancy`: flags (default false).
+- `ap_priority`: AP areas that count as nearer to a single occupancy room.
+- `gated_by`: rooms whose sensor must be on to enter or leave the room. An entry is a room name, or `{room, margin, trap_after}` to override the global values for that gate.
+- `special_purpose`: the room only counts while `active_when` is on.
+- `hints`: `{entity, state}` pairs that are hard evidence for the room. An unquoted `on` is accepted.
+
+### Settings (optional)
+
+```yaml
+unifi_room_presence:
+  settings:
+    night: {from: "21:00:00", to: "05:00:00"}
+    gate_margin: 5
+    gate_trap_after: 600
+    loiter_hold: 60
+```
+
+Seconds, except `night`. The values shown are the defaults.
+
 ### Radio rules (optional)
 
 A connection on a given band can place someone in a room of your choosing, for example 2.4 GHz meaning outside. Each of `on_2_4ghz`, `on_5ghz` and `on_6ghz` is optional, and a band without a block is skipped.
@@ -54,32 +104,34 @@ unifi_room_presence:
   radio:
     on_2_4ghz:
       default: outside
-      access_points:
+      overrides:
         - kitchen: back yard
-          must_be_on: true
+          must_be_on: false
         - dining room: front porch
 ```
 
 - `default` is used for any other access point on that band. It can be any text, it does not have to be an area.
-- Each entry reads "access point area: room". The AP is matched by the area you assigned to its device. Both names must be Areas that exist, or the entry is ignored (a warning is logged when the configuration loads).
-- With `must_be_on: true` the room is used only while the room's presence sensor, `binary_sensor.room_presence_<room>`, is on; otherwise the band's `default` applies. It defaults to false.
+- Each override reads "access point area: room". The AP is matched by the area you assigned to its device. Both names must be Areas that exist, or the entry is ignored (a warning is logged when the configuration loads).
+- `must_be_on` on an override is optional. Left out, it uses the room's own `must_be_on` from `rooms:`; `true` always requires the room's occupancy sensor to be on, and `false` ignores the sensor for this entry. When the sensor is required and off, the band's `default` applies.
 
-### Signal bands (optional)
+### Access points (optional)
 
-For each access point, the signal strength narrows down which rooms the client can be in. The key is the AP's area.
+For each access point, keyed by the area of its device, the signal strength narrows down which rooms the client can be in, and fallbacks name rooms to add back when nothing is left.
 
 ```yaml
 unifi_room_presence:
-  signal_bands:
+  access_points:
     hallway:
-      - {min: -44, rooms: [hallway, bathroom, master bedroom]}
-      - {min: -60, rooms: [front foyer, front porch]}
-      - {rooms: [front porch, basement]}
+      signal_bands:
+        - {min: -44, rooms: [hallway, bathroom, master bedroom]}
+        - {min: -60, rooms: [front foyer, front porch]}
+        - {rooms: [front porch, basement]}
+      fallbacks: [master bedroom, east bedroom]
 ```
 
 - Bands are checked strongest to weakest; the first whose `min` (dBm) the signal reaches is used. An entry without `min` catches everything weaker.
-- Room order is kept, and room names are free text.
-- A missing signal counts as the strongest band.
+- Room order is kept, and room names are free text. A missing signal counts as the strongest band.
+- `fallbacks` are read but not used yet.
 - Until the remaining steps are built, the *Room* sensor takes the first room of the band (basis `order`, confidence 35) and lists them all in `debug_candidates`.
 
 ### Sightings (Face ID and similar)
