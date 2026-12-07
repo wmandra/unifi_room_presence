@@ -32,6 +32,8 @@ MODULES = [
     "image",
     "people",
     "room",
+    "radio",
+    "sightings",
     "client_entities",
     "number",
     "__init__",

@@ -51,3 +51,47 @@ def test_ap_without_an_area_returns_no_room():
     result = room.find_room("home", {"ap_mac": "aa:aa"}, _lookup)
     assert result.room is None
     assert result.ap_name == "UAP-Hall"
+
+
+def test_sighting_trumps_everything_including_not_home():
+    result = room.find_room("not_home", {}, _lookup, sighting_room="front porch")
+    assert result.room == "front porch"
+    assert result.basis == "face"
+    assert result.confidence == 95
+    result = room.find_room(
+        "home", {"ap_mac": "11:22:33:44:55:66"}, _lookup,
+        sighting_room="foyer", radio_rule=lambda radio, area: "outside",
+    )
+    assert result.room == "foyer"
+
+
+def test_radio_rule_is_step_two():
+    seen = []
+
+    def rule(radio, area):
+        seen.append((radio, area))
+        return "outside"
+
+    attrs = {"ap_mac": "11:22:33:44:55:66", "radio": "ng"}
+    result = room.find_room("home", attrs, _lookup, radio_rule=rule)
+    assert result.room == "outside"
+    assert result.basis == "radio"
+    assert result.confidence == 90
+    assert result.ap_name == "UAP-Theater"
+    assert seen == [("ng", "Theater")]
+    # Not home: the rule is not asked.
+    seen.clear()
+    assert room.find_room("not_home", attrs, _lookup, radio_rule=rule).room is None
+    assert seen == []
+
+
+def test_radio_rule_giving_nothing_falls_through_to_the_ap_area():
+    attrs = {"ap_mac": "11:22:33:44:55:66", "radio": "na"}
+    result = room.find_room("home", attrs, _lookup, radio_rule=lambda r, a: None)
+    assert result.room == "Theater"
+    assert result.basis is None
+
+
+def test_no_radio_rule_means_the_step_is_skipped():
+    attrs = {"ap_mac": "11:22:33:44:55:66", "radio": "ng"}
+    assert room.find_room("home", attrs, _lookup).room == "Theater"

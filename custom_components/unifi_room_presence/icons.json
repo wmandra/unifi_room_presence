@@ -37,6 +37,9 @@
     },
     "reload": {
       "service": "mdi:reload"
+    },
+    "report_sighting": {
+      "service": "mdi:face-recognition"
     }
   }
 }

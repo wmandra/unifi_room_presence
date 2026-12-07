@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -13,20 +14,40 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
     Platform,
 )
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     HomeAssistantError,
 )
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import area_registry as ar, config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
-from .const import CONF_SITE, DATA_PEOPLE, DOMAIN, PLATFORMS, SERVICE_RELOAD
+from .const import (
+    CONF_SITE,
+    DATA_PEOPLE,
+    DATA_RADIO,
+    DATA_SIGHTINGS,
+    DEFAULT_SIGHTING_HOLD,
+    DOMAIN,
+    PLATFORMS,
+    SERVICE_RELOAD,
+    SERVICE_REPORT_SIGHTING,
+    SIGNAL_SIGHTING,
+)
 from .hub import AUTH_ERRORS, CONNECT_ERRORS, Hub, async_create_api
+from .radio import (
+    BAND_KEYS,
+    CONF_ACCESS_POINTS,
+    CONF_DEFAULT,
+    CONF_RADIO,
+    parse_radio,
+)
+from .sightings import SightingStore
 from .people import (
     CONF_ALMOST_NEVER,
     CONF_BEDROOM,
@@ -49,23 +70,68 @@ _PERSON_SCHEMA = vol.Schema(
         vol.Optional(CONF_NIGHT_AVOID, default=list): _ROOMS,
     }
 )
+_BAND = vol.Schema(
+    {
+        vol.Optional(CONF_DEFAULT): vol.Any(None, cv.string),
+        # Entries are checked in parse_radio: one "area: room" pair each, plus
+        # an optional must_be_on.
+        vol.Optional(CONF_ACCESS_POINTS, default=list): [dict],
+    }
+)
 CONFIG_SCHEMA = vol.Schema(
     {
         DOMAIN: vol.Schema(
             {
                 vol.Optional(CONF_PEOPLE, default=dict): {
                     cv.entity_domain("person"): vol.Any(None, _PERSON_SCHEMA)
-                }
+                },
+                vol.Optional(CONF_RADIO): {
+                    vol.In(tuple(BAND_KEYS.values())): vol.Any(None, _BAND)
+                },
             }
         )
     },
     extra=vol.ALLOW_EXTRA,
 )
 
+SIGHTING_SCHEMA = vol.Schema(
+    {
+        vol.Required("person"): cv.entity_domain("person"),
+        vol.Required("room"): cv.string,
+        vol.Optional("hold", default=DEFAULT_SIGHTING_HOLD): vol.All(
+            vol.Coerce(float), vol.Range(min=1, max=3600)
+        ),
+    }
+)
+
+
+@callback
+def _load_config(hass: HomeAssistant, block: dict | None) -> None:
+    """Store the per-person and radio configuration from the YAML block."""
+    hass.data[DATA_PEOPLE] = parse_people(block)
+    rules = parse_radio(block, _LOGGER.warning)
+    hass.data[DATA_RADIO] = rules
+
+    # An entry naming a missing area is ignored when it is used; say so once.
+    areas = ar.async_get(hass)
+    for band, rule in rules.items():
+        for entry in rule.access_points:
+            for name in (entry.area, entry.room):
+                if areas.async_get_area_by_name(name) is None:
+                    _LOGGER.warning(
+                        "radio %s: there is no area named %r, so the entry "
+                        "%r -> %r is ignored",
+                        band,
+                        name,
+                        entry.area,
+                        entry.room,
+                    )
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Read the per-person configuration and register the reload action."""
-    hass.data[DATA_PEOPLE] = parse_people(config.get(DOMAIN))
+    """Read the configuration and register the actions."""
+    hass.data[DATA_SIGHTINGS] = SightingStore()
+    _load_config(hass, config.get(DOMAIN))
 
     async def _reload(call: ServiceCall) -> None:
         conf = await async_integration_yaml_config(hass, DOMAIN)
@@ -73,10 +139,26 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             raise HomeAssistantError(
                 "The unifi_room_presence configuration is not valid, see the log."
             )
-        hass.data[DATA_PEOPLE] = parse_people(conf.get(DOMAIN))
+        _load_config(hass, conf.get(DOMAIN))
         async_dispatcher_send(hass, f"{DOMAIN}-config")
 
+    @callback
+    def _announce_sighting(*_: object) -> None:
+        async_dispatcher_send(hass, SIGNAL_SIGHTING)
+
+    async def _report_sighting(call: ServiceCall) -> None:
+        hold = call.data["hold"]
+        hass.data[DATA_SIGHTINGS].report(
+            call.data["person"], call.data["room"].strip(), hold, time.time()
+        )
+        _announce_sighting()
+        # The room sensors have to notice when the sighting runs out.
+        async_call_later(hass, hold + 0.5, _announce_sighting)
+
     hass.services.async_register(DOMAIN, SERVICE_RELOAD, _reload)
+    hass.services.async_register(
+        DOMAIN, SERVICE_REPORT_SIGHTING, _report_sighting, schema=SIGHTING_SCHEMA
+    )
     return True
 
 

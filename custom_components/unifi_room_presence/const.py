@@ -27,7 +27,13 @@ DEFAULT_GUEST_EXPIRY_DAYS = 14
 
 # Where the per-person configuration is kept, and the action that reloads it.
 DATA_PEOPLE = f"{DOMAIN}_people"
+DATA_RADIO = f"{DOMAIN}_radio"
+DATA_SIGHTINGS = f"{DOMAIN}_sightings"
 SERVICE_RELOAD = "reload"
+SERVICE_REPORT_SIGHTING = "report_sighting"
+SIGNAL_SIGHTING = f"{DOMAIN}-sighting"
+DEFAULT_SIGHTING_HOLD = 60  # seconds, the macro's porch camera hold
+ROOM_SENSOR_PREFIX = "binary_sensor.room_presence_"
 
 MANUFACTURER = "Ubiquiti Inc."
 

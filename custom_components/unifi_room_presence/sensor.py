@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -10,7 +11,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfLength
+from homeassistant.const import EVENT_STATE_CHANGED, UnitOfLength
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
     area_registry as ar,
@@ -19,12 +20,23 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.util import slugify
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .client_entities import async_setup_client_entities, client_device_info
-from .const import DATA_PEOPLE, DOMAIN, KIND_DISTANCE, KIND_ROOM
+from .const import (
+    DATA_PEOPLE,
+    DATA_RADIO,
+    DATA_SIGHTINGS,
+    DOMAIN,
+    KIND_DISTANCE,
+    KIND_ROOM,
+    ROOM_SENSOR_PREFIX,
+    SIGNAL_SIGHTING,
+)
 from .hub import Hub
 from .people import PersonConfig
+from .radio import radio_room
 from .room import RoomResult, find_room
 
 
@@ -119,6 +131,7 @@ class ClientRoom(SensorEntity):
         self._result = RoomResult()
         self._person: str | None = None
         self._config: PersonConfig | None = None
+        self._sighting: str | None = None
 
     @property
     def available(self) -> bool:
@@ -134,13 +147,14 @@ class ClientRoom(SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return how the room was chosen, and temporary debugging details."""
         attributes: dict[str, Any] = {
-            "basis": None,
-            "confidence": 0,
+            "basis": self._result.basis,
+            "confidence": self._result.confidence,
             "debug_ap_mac": self._result.ap_mac,
             "debug_ap_device": self._result.ap_name,
             "debug_person": self._person,
         }
         if self._person:
+            attributes["debug_sighting"] = self._sighting
             attributes["debug_config_found"] = self._config is not None
             if self._config is not None:
                 attributes.update(
@@ -176,24 +190,55 @@ class ClientRoom(SensorEntity):
             area_name = area.name if area else None
         return (device.name_by_user or device.name or ap_mac, area_name)
 
+    def _canonical_area(self, name: str) -> str | None:
+        """Return the name of the area called ``name``, or None."""
+        area = ar.async_get(self.hass).async_get_area_by_name(name)
+        return area.name if area else None
+
+    def _room_sensor_on(self, room: str) -> bool:
+        """Return True if the room's presence sensor is on."""
+        state = self.hass.states.get(f"{ROOM_SENSOR_PREFIX}{slugify(room)}")
+        return state is not None and state.state == "on"
+
     @callback
     def _refresh(self) -> bool:
         """Look everything up again; return True if anything changed."""
         tracker_id = self._tracker_entity_id()
         state = self.hass.states.get(tracker_id) if tracker_id else None
+        person = self.hub.person_for(tracker_id)
+        config = self.hass.data.get(DATA_PEOPLE, {}).get(person) if person else None
+        sighting = None
+        if person:
+            found = self.hass.data[DATA_SIGHTINGS].active(person, time.time())
+            sighting = found.room if found else None
+        rules = self.hass.data.get(DATA_RADIO) or {}
+        radio_rule = None
+        if rules:
+
+            def radio_rule(radio: str | None, ap_area: str | None) -> str | None:
+                return radio_room(
+                    rules,
+                    radio,
+                    ap_area,
+                    canonical=self._canonical_area,
+                    sensor_on=self._room_sensor_on,
+                )
+
         result = find_room(
             state.state if state else None,
             state.attributes if state else {},
             self._find_ap,
+            sighting_room=sighting,
+            radio_rule=radio_rule,
         )
-        person = self.hub.person_for(tracker_id)
-        config = self.hass.data.get(DATA_PEOPLE, {}).get(person) if person else None
-        changed = (result, person, config) != (
+        changed = (result, person, config, sighting) != (
             self._result,
             self._person,
             self._config,
+            self._sighting,
         )
         self._result, self._person, self._config = result, person, config
+        self._sighting = sighting
         return changed
 
     @callback
@@ -202,18 +247,32 @@ class ClientRoom(SensorEntity):
         if self._refresh():
             self.async_write_ha_state()
 
+    @staticmethod
+    @callback
+    def _is_room_sensor_event(event_data: Any) -> bool:
+        return str(event_data["entity_id"]).startswith(ROOM_SENSOR_PREFIX)
+
     async def async_added_to_hass(self) -> None:
         """Follow the tracker, the person links, the configuration and the areas."""
         for signal in (
             self.hub.signal_client(self.mac),
             self.hub.signal_guests,
             self.hub.signal_config,
+            SIGNAL_SIGHTING,
         ):
             self.async_on_remove(
                 async_dispatcher_connect(self.hass, signal, self._on_change)
             )
         for event in (dr.EVENT_DEVICE_REGISTRY_UPDATED, ar.EVENT_AREA_REGISTRY_UPDATED):
             self.async_on_remove(self.hass.bus.async_listen(event, self._on_change))
+        # A radio rule can depend on a room's presence sensor.
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED,
+                self._on_change,
+                event_filter=self._is_room_sensor_event,
+            )
+        )
         self._refresh()
 
 

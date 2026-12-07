@@ -106,6 +106,24 @@
     "reload": {
       "name": "Reload configuration",
       "description": "Reads the unifi_room_presence block of the configuration again, without a restart."
+    },
+    "report_sighting": {
+      "name": "Report sighting",
+      "description": "Records that a person was seen in a room, for example by a face recognition camera. It overrides every other source for that person until the hold runs out.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "The person that was seen."
+        },
+        "room": {
+          "name": "Room",
+          "description": "The room they were seen in."
+        },
+        "hold": {
+          "name": "Hold",
+          "description": "Seconds the sighting counts."
+        }
+      }
     }
   }
 }

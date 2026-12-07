@@ -45,7 +45,40 @@ unifi_room_presence:
 
 Plain text is fine for room names, no quotes needed. After editing, run the action `unifi_room_presence.reload` to re-read the block without a restart. A person without a block gets no bedroom and empty lists.
 
-The *Room* sensor on a client's device currently reports the area of the access point the client is connected to, and shows the linked person's configuration in `debug_` attributes while this is being built.
+### Radio rules (optional)
+
+A connection on a given band can place someone in a room of your choosing, for example 2.4 GHz meaning outside. Each of `on_2_4ghz`, `on_5ghz` and `on_6ghz` is optional, and a band without a block is skipped.
+
+```yaml
+unifi_room_presence:
+  radio:
+    on_2_4ghz:
+      default: outside
+      access_points:
+        - kitchen: back yard
+          must_be_on: true
+        - dining room: front porch
+```
+
+- `default` is used for any other access point on that band. It can be any text, it does not have to be an area.
+- Each entry reads "access point area: room". The AP is matched by the area you assigned to its device. Both names must be Areas that exist, or the entry is ignored (a warning is logged when the configuration loads).
+- With `must_be_on: true` the room is used only while the room's presence sensor, `binary_sensor.room_presence_<room>`, is on; otherwise the band's `default` applies. It defaults to false.
+
+### Sightings (Face ID and similar)
+
+The action `unifi_room_presence.report_sighting` records that a person was seen in a room, for example from a camera automation:
+
+```yaml
+action: unifi_room_presence.report_sighting
+data:
+  person: person.alice
+  room: front porch
+  hold: 60
+```
+
+The sighting overrides every other source for that person, including a phone that is not home, until the hold (seconds, default 60) runs out. If several overlap, the newest wins, and an older one that is still fresh takes over again when the newer one ends. Sightings are kept in memory only.
+
+The *Room* sensor on a client's device currently reports, in this order: a fresh sighting, the radio rule, then the area of the access point the client is connected to. It shows the linked person's configuration in `debug_` attributes while this is being built.
 
 ## Installation
 
