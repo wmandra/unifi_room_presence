@@ -143,6 +143,15 @@ class Hub:
         """Dispatcher signal: guest rules inputs changed (person links, options)."""
         return f"{DOMAIN}-guests-{self.entry.entry_id}"
 
+    def signal_client(self, mac: str) -> str:
+        """Dispatcher signal: a tracker wrote new state (argument: nothing)."""
+        return f"{DOMAIN}-client-{self.entry.entry_id}-{mac}"
+
+    @property
+    def signal_config(self) -> str:
+        """Dispatcher signal: the per-person configuration was reloaded."""
+        return f"{DOMAIN}-config"
+
     @property
     def signal_tracker_added(self) -> str:
         """Dispatcher signal: an enabled tracker was added (argument: its MAC)."""
@@ -351,6 +360,16 @@ class Hub:
         if linked != self.linked:
             self.linked = linked
             async_dispatcher_send(self.hass, self.signal_guests)
+
+    def person_for(self, tracker_entity_id: str | None) -> str | None:
+        """Return the person entity that lists the tracker, if any."""
+        if not tracker_entity_id:
+            return None
+        for state in self.hass.states.async_all("person"):
+            trackers = state.attributes.get("device_trackers") or []
+            if tracker_entity_id in trackers:
+                return state.entity_id
+        return None
 
     def client_raw(self, mac: str) -> dict[str, Any]:
         """Return the controller's data for a client, active or known."""

@@ -25,6 +25,10 @@ DEFAULT_TRACK_GUESTS = True
 DEFAULT_FOLLOW_GUEST_STATUS = False
 DEFAULT_GUEST_EXPIRY_DAYS = 14
 
+# Where the per-person configuration is kept, and the action that reloads it.
+DATA_PEOPLE = f"{DOMAIN}_people"
+SERVICE_RELOAD = "reload"
+
 MANUFACTURER = "Ubiquiti Inc."
 
 # Unique ID kinds of the entities that hang off a client's device. The ID is

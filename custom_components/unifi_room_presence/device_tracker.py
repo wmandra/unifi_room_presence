@@ -210,6 +210,7 @@ class ClientTracker(ScannerEntity):
         )
         self._recompute()
         self._announce()
+        self._notify()
         async_dispatcher_send(self.hass, self.hub.signal_tracker_added, self.mac)
 
     @callback
@@ -218,6 +219,7 @@ class ClientTracker(ScannerEntity):
         self._recompute()
         self.async_write_ha_state()
         self._announce()
+        self._notify()
 
     @callback
     def _hub_signal(self) -> None:
@@ -225,6 +227,12 @@ class ClientTracker(ScannerEntity):
         self._recompute()
         self.async_write_ha_state()
         self._announce()
+        self._notify()
+
+    @callback
+    def _notify(self) -> None:
+        """Tell this client's other entities that the tracker's state changed."""
+        async_dispatcher_send(self.hass, self.hub.signal_client(self.mac))
 
     @callback
     def _cancel_pending_timer(self) -> None:
@@ -257,6 +265,7 @@ class ClientTracker(ScannerEntity):
         self._recompute()
         self.async_write_ha_state()
         self._announce()
+        self._notify()
 
     @callback
     def _announce(self) -> None:

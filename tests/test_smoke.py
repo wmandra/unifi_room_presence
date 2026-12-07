@@ -30,6 +30,8 @@ MODULES = [
     "binary_sensor",
     "sensor",
     "image",
+    "people",
+    "room",
     "client_entities",
     "number",
     "__init__",
@@ -279,7 +281,11 @@ def test_client_room_and_distance_are_stubs():
     assert room._attr_unique_id == f"{mac}-room"
     assert room.native_value is None
     assert room.available is True
-    assert room.extra_state_attributes == {"basis": None, "confidence": 0}
+    attrs = room.extra_state_attributes
+    assert attrs["basis"] is None and attrs["confidence"] == 0
+    assert attrs["debug_ap_mac"] is None
+    assert attrs["debug_person"] is None
+    assert "debug_bedroom" not in attrs  # not linked to a person
     assert room._attr_device_info["name"] == "Alice - iPhone"
     assert room._attr_device_info["via_device"] == ("unifi_room_presence", "ctrl")
     (connection,) = room._attr_device_info["connections"]
@@ -289,6 +295,53 @@ def test_client_room_and_distance_are_stubs():
     assert distance._attr_unique_id == f"{mac}-distance"
     assert distance.native_value == 0
     assert distance.extra_state_attributes == {"confidence": None}
+
+
+def test_room_debug_attributes_show_the_linked_persons_configuration():
+    sensor_mod = _load("sensor")
+    people_mod = _load("people")
+    room_mod = _load("room")
+    mac = "aa:bb:cc:dd:ee:ff"
+    room = sensor_mod.ClientRoom(_make_hub(), mac)
+    room._result = room_mod.RoomResult("Theater", "11:22", "UAP-Theater")
+    room._person = "person.alice"
+
+    room._config = None  # linked, but no block for this person
+    attrs = room.extra_state_attributes
+    assert attrs["debug_person"] == "person.alice"
+    assert attrs["debug_config_found"] is False
+    assert "debug_bedroom" not in attrs
+    assert room.native_value == "Theater"
+
+    room._config = people_mod.PersonConfig("master bedroom", ("garage",), ("foyer",))
+    attrs = room.extra_state_attributes
+    assert attrs["debug_config_found"] is True
+    assert attrs["debug_bedroom"] == "master bedroom"
+    assert attrs["debug_almost_never"] == ["garage"]
+    assert attrs["debug_night_avoid"] == ["foyer"]
+    assert attrs["debug_ap_device"] == "UAP-Theater"
+
+
+def test_person_for_finds_the_person_listing_the_tracker():
+    hub = _make_hub()
+    hub.hass = SimpleNamespace(
+        states=_FakeStates(
+            [
+                SimpleNamespace(
+                    entity_id="person.alice",
+                    attributes={"device_trackers": ["device_tracker.a_phone"]},
+                ),
+                SimpleNamespace(
+                    entity_id="person.bob",
+                    attributes={"device_trackers": ["device_tracker.b_phone"]},
+                ),
+                SimpleNamespace(entity_id="person.guest", attributes={}),
+            ]
+        )
+    )
+    assert hub.person_for("device_tracker.b_phone") == "person.bob"
+    assert hub.person_for("device_tracker.other") is None
+    assert hub.person_for(None) is None
 
 
 def test_client_device_info_without_data_has_no_name():

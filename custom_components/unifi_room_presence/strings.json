@@ -102,6 +102,10 @@
     "reconnect_client": {
       "name": "Reconnect client",
       "description": "Asks the controller to disconnect a client so that it reconnects."
+    },
+    "reload": {
+      "name": "Reload configuration",
+      "description": "Reads the unifi_room_presence block of the configuration again, without a restart."
     }
   }
 }

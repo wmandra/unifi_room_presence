@@ -30,6 +30,23 @@ The core integration's device trackers expose few attributes, and no new ones ar
 
 Wired clients are not tracked, and the integration does not create trackers for network devices, switches or ports, and does not control anything on the controller other than reconnecting a client.
 
+## Per-person configuration
+
+Room-finding needs a few facts about each person. They are read from a `unifi_room_presence:` block in your configuration (a package file works), keyed by the person entity:
+
+```yaml
+unifi_room_presence:
+  people:
+    person.alice:
+      bedroom: master bedroom
+      almost_never: [basement, garage]
+      night_avoid: [foyer]
+```
+
+Plain text is fine for room names, no quotes needed. After editing, run the action `unifi_room_presence.reload` to re-read the block without a restart. A person without a block gets no bedroom and empty lists.
+
+The *Room* sensor on a client's device currently reports the area of the access point the client is connected to, and shows the linked person's configuration in `debug_` attributes while this is being built.
+
 ## Installation
 
 ### HACS
