@@ -7,8 +7,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 
-# Confidence (percent) of the steps decided so far, from the macro's table.
-CONFIDENCE_FACE = 95
+# Confidence (percent) of the radio step, from the macro's table.
 CONFIDENCE_RADIO = 90
 
 
@@ -29,14 +28,15 @@ def find_room(
     attributes: Mapping[str, Any],
     find_ap: Callable[[str], tuple[str, str | None] | None],
     *,
-    sighting_room: str | None = None,
+    sighting: Any = None,
     radio_rule: Callable[[str | None, str | None], str | None] | None = None,
     placer: Callable[[str | None, float | None], RoomResult | None] | None = None,
 ) -> RoomResult:
     """Return the room of a tracker.
 
     Steps, in order, the first to give a room wins:
-    0. a fresh sighting of the person (Face ID); it trumps everything,
+    0. the best sighting of the person (see ``sightings.py``; it has a
+       ``room``, a ``basis`` and a ``confidence``); it trumps everything,
        including a tracker that is not home;
     1. a tracker that is not connected has no room;
     2. the radio rules, if configured (``radio_rule(radio, ap_area)``);
@@ -50,9 +50,9 @@ def find_room(
     Nothing is returned (an empty result) for a tracker that is not connected,
     an AP that is not found, or an AP with no area.
     """
-    if sighting_room:
+    if sighting is not None:
         return RoomResult(
-            room=sighting_room, basis="face", confidence=CONFIDENCE_FACE
+            room=sighting.room, basis=sighting.basis, confidence=sighting.confidence
         )
     if tracker_state != "home":
         return RoomResult()

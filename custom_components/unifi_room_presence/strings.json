@@ -115,7 +115,7 @@
     },
     "report_sighting": {
       "name": "Report sighting",
-      "description": "Records that a person was seen in a room, for example by a face recognition camera. It overrides every other source for that person until the hold runs out.",
+      "description": "Records that a person was seen in a room, for example by a face recognition camera or a door tag. The best sighting (highest confidence, then newest) that is at or above the threshold of its basis decides the room until its hold runs out; weaker ones only add the room as a hint.",
       "fields": {
         "person": {
           "name": "Person",
@@ -123,11 +123,19 @@
         },
         "room": {
           "name": "Room",
-          "description": "The room they were seen in."
+          "description": "The room (area) they were seen in."
+        },
+        "basis": {
+          "name": "Basis",
+          "description": "What saw them, for example face or tag. A name from the sightings configuration, or any other name (treated as a sighting with a threshold of 50). Use manual to place someone by hand (always confidence 100). Default sighting."
+        },
+        "confidence": {
+          "name": "Confidence",
+          "description": "How sure the source is, 1 to 100 (above 99 counts as 99). Default 99. 0 is ignored."
         },
         "hold": {
           "name": "Hold",
-          "description": "Seconds the sighting counts."
+          "description": "Seconds the sighting counts. Default from the configuration of the basis, else 60."
         }
       }
     }

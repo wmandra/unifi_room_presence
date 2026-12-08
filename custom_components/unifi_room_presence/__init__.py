@@ -19,6 +19,7 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     HomeAssistantError,
+    ServiceValidationError,
 )
 from homeassistant.helpers import area_registry as ar, config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -35,8 +36,8 @@ from .const import (
     DATA_RADIO,
     DATA_ROOMS,
     DATA_SETTINGS,
+    DATA_SIGHTING_CONFIG,
     DATA_SIGHTINGS,
-    DEFAULT_SIGHTING_HOLD,
     DOMAIN,
     PLATFORMS,
     SERVICE_RELOAD,
@@ -53,7 +54,16 @@ from .radio import (
 )
 from .rooms import CONF_ROOMS, parse_rooms
 from .settings import CONF_SETTINGS, parse_settings
-from .sightings import SightingStore
+from .sightings import (
+    CONF_SIGHTINGS,
+    HOLD_MAX,
+    HOLD_MIN,
+    SightingCallError,
+    SightingConfigError,
+    SightingStore,
+    accept,
+    parse_sightings,
+)
 from .people import (
     CONF_ALMOST_NEVER,
     CONF_BEDROOM,
@@ -84,25 +94,43 @@ _BAND = vol.Schema(
         vol.Optional(CONF_OVERRIDES, default=list): [dict],
     }
 )
+
+
+def _check_sightings(block: dict | None) -> dict | None:
+    """Fail the load, with a message in the log, for a wrong sightings setup."""
+    try:
+        parse_sightings(block)
+    except SightingConfigError as err:
+        raise vol.Invalid(str(err)) from err
+    return block
+
+
 CONFIG_SCHEMA = vol.Schema(
     {
-        DOMAIN: vol.Schema(
-            {
-                vol.Optional(CONF_PEOPLE, default=dict): {
-                    cv.entity_domain("person"): vol.Any(None, _PERSON_SCHEMA)
-                },
-                # The options of rooms and access points, and the settings, are
-                # checked one by one in their parse functions, which warn about
-                # and skip what they cannot use.
-                vol.Optional(CONF_SETTINGS): vol.Any(None, dict),
-                vol.Optional(CONF_ROOMS): vol.Any(None, {cv.string: vol.Any(None, dict)}),
-                vol.Optional(CONF_ACCESS_POINTS): vol.Any(
-                    None, {cv.string: vol.Any(None, dict)}
-                ),
-                vol.Optional(CONF_RADIO): {
-                    vol.In(tuple(BAND_KEYS.values())): vol.Any(None, _BAND)
-                },
-            }
+        DOMAIN: vol.All(
+            vol.Schema(
+                {
+                    vol.Optional(CONF_PEOPLE, default=dict): {
+                        cv.entity_domain("person"): vol.Any(None, _PERSON_SCHEMA)
+                    },
+                    # The options of rooms and access points, and the settings,
+                    # are checked one by one in their parse functions, which
+                    # warn about and skip what they cannot use.
+                    vol.Optional(CONF_SETTINGS): vol.Any(None, dict),
+                    vol.Optional(CONF_ROOMS): vol.Any(
+                        None, {cv.string: vol.Any(None, dict)}
+                    ),
+                    vol.Optional(CONF_ACCESS_POINTS): vol.Any(
+                        None, {cv.string: vol.Any(None, dict)}
+                    ),
+                    vol.Optional(CONF_RADIO): {
+                        vol.In(tuple(BAND_KEYS.values())): vol.Any(None, _BAND)
+                    },
+                    # Checked as a whole, with the rooms, in _check_sightings.
+                    vol.Optional(CONF_SIGHTINGS): vol.Any(None, list),
+                }
+            ),
+            _check_sightings,
         )
     },
     extra=vol.ALLOW_EXTRA,
@@ -112,9 +140,11 @@ SIGHTING_SCHEMA = vol.Schema(
     {
         vol.Required("person"): cv.entity_domain("person"),
         vol.Required("room"): cv.string,
-        vol.Optional("hold", default=DEFAULT_SIGHTING_HOLD): vol.All(
-            vol.Coerce(float), vol.Range(min=1, max=3600)
+        vol.Optional("hold"): vol.All(
+            vol.Coerce(float), vol.Range(min=HOLD_MIN, max=HOLD_MAX)
         ),
+        vol.Optional("confidence"): vol.Coerce(float),
+        vol.Optional("basis"): cv.string,
     }
 )
 
@@ -126,6 +156,8 @@ def _load_config(hass: HomeAssistant, block: dict | None) -> None:
     rules = parse_radio(block, _LOGGER.warning)
     hass.data[DATA_RADIO] = rules
     hass.data[DATA_SETTINGS] = parse_settings(block, _LOGGER.warning)
+    sightings = parse_sightings(block)
+    hass.data[DATA_SIGHTING_CONFIG] = sightings
     rooms = parse_rooms(block, _LOGGER.warning)
     hass.data[DATA_ROOMS] = rooms
     access_points = parse_access_points(block, _LOGGER.warning)
@@ -156,6 +188,16 @@ def _load_config(hass: HomeAssistant, block: dict | None) -> None:
                         entry.room,
                     )
 
+    for source in sightings.sources.values():
+        for name in source.rooms:
+            if areas.async_get_area_by_name(name) is None:
+                _LOGGER.warning(
+                    "sightings %s: there is no area named %r, so a call for it "
+                    "is refused",
+                    source.name,
+                    name,
+                )
+
     for area in access_points:
         if areas.async_get_area_by_name(area) is None:
             _LOGGER.warning(
@@ -175,6 +217,7 @@ def _load_config(hass: HomeAssistant, block: dict | None) -> None:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Read the configuration and register the actions."""
     hass.data[DATA_SIGHTINGS] = SightingStore()
+    hass.data[DATA_SIGHTING_CONFIG] = parse_sightings(None)
     _load_config(hass, config.get(DOMAIN))
 
     async def _reload(call: ServiceCall) -> None:
@@ -191,13 +234,33 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         async_dispatcher_send(hass, SIGNAL_SIGHTING)
 
     async def _report_sighting(call: ServiceCall) -> None:
-        hold = call.data["hold"]
-        hass.data[DATA_SIGHTINGS].report(
-            call.data["person"], call.data["room"].strip(), hold, time.time()
-        )
+        person = call.data["person"]
+        if hass.states.get(person) is None:
+            raise ServiceValidationError(f"There is no person {person}")
+        area = ar.async_get(hass).async_get_area_by_name(call.data["room"].strip())
+        if area is None:
+            raise ServiceValidationError(
+                f"There is no room (area) named {call.data['room']!r}"
+            )
+        try:
+            sighting = accept(
+                hass.data[DATA_SIGHTING_CONFIG],
+                basis=call.data.get("basis"),
+                room=area.name,
+                confidence=call.data.get("confidence"),
+                hold=call.data.get("hold"),
+                now=time.time(),
+            )
+        except SightingCallError as err:
+            raise ServiceValidationError(str(err)) from err
+        if sighting is None:
+            return  # a confidence of 0, or a hint below its threshold
+        hass.data[DATA_SIGHTINGS].report(person, sighting)
         _announce_sighting()
         # The room sensors have to notice when the sighting runs out.
-        async_call_later(hass, hold + 0.5, _announce_sighting)
+        async_call_later(
+            hass, sighting.expires_at - sighting.set_at + 0.5, _announce_sighting
+        )
 
     hass.services.async_register(DOMAIN, SERVICE_RELOAD, _reload)
     hass.services.async_register(

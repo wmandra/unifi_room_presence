@@ -542,6 +542,31 @@ def test_client_room_sensor_runs_the_finder_end_to_end():
         assert room._refresh() is True
         assert room.native_value == "hallway" and room._result.basis == "hints"
         assert room._refresh() is False  # nothing changed
+
+        # A sighting of the person decides step 0, with its own basis.
+        hub.person_for = lambda tracker_id: "person.alice"
+        store = room.hass.data[sensor_mod.DATA_SIGHTINGS]
+        now = _time.time()
+        store.report(
+            "person.alice",
+            sightings_mod.Sighting("Front Porch", "face", 88, True, now, now + 60),
+        )
+        assert room._refresh() is True
+        assert (room.native_value, room._result.basis, room._result.confidence) == (
+            "Front Porch", "face", 88,
+        )
+        # A weaker sighting elsewhere changes nothing; once the strong one is
+        # gone, it is only a hint, and the den is one of the two rooms left (the
+        # hallway sensor is on, which alone would decide the hallway).
+        store.report(
+            "person.alice",
+            sightings_mod.Sighting("den", "face", 30, False, now, now + 60),
+        )
+        room._refresh()
+        assert (room.native_value, room._result.basis) == ("Front Porch", "face")
+        store._items["person.alice"].pop(0)
+        assert room._refresh() is True
+        assert (room.native_value, room._result.basis) == ("den", "hints")
     finally:
         sensor_mod.ar, sensor_mod.dt_util = saved
 

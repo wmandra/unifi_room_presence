@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 _PATH = (
     Path(__file__).resolve().parent.parent
@@ -53,16 +54,22 @@ def test_ap_without_an_area_returns_no_room():
     assert result.ap_name == "UAP-Hall"
 
 
+def _sighting(room_name, basis="sighting", confidence=99):
+    return SimpleNamespace(room=room_name, basis=basis, confidence=confidence)
+
+
 def test_sighting_trumps_everything_including_not_home():
-    result = room.find_room("not_home", {}, _lookup, sighting_room="front porch")
+    result = room.find_room(
+        "not_home", {}, _lookup, sighting=_sighting("front porch", "face", 88)
+    )
     assert result.room == "front porch"
     assert result.basis == "face"
-    assert result.confidence == 95
+    assert result.confidence == 88
     result = room.find_room(
         "home", {"ap_mac": "11:22:33:44:55:66"}, _lookup,
-        sighting_room="foyer", radio_rule=lambda radio, area: "outside",
+        sighting=_sighting("foyer"), radio_rule=lambda radio, area: "outside",
     )
-    assert result.room == "foyer"
+    assert (result.room, result.basis, result.confidence) == ("foyer", "sighting", 99)
 
 
 def test_radio_rule_is_step_two():

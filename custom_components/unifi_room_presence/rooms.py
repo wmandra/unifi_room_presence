@@ -45,6 +45,7 @@ CONF_STATE = "state"
 _OPTIONS = {
     CONF_OCCUPANCY_SENSOR, CONF_MUST_BE_ON, CONF_LOITER, CONF_SINGLE_OCCUPANCY,
     CONF_AP_PRIORITY, CONF_GATED_BY, CONF_SPECIAL_PURPOSE, CONF_HINTS,
+    "sightings",  # read by sightings.py
 }
 _ENTITY_ID = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
