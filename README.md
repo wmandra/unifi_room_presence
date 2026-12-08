@@ -182,6 +182,13 @@ The sighting overrides every other source for that person, including a phone tha
 
 The *Room* sensor on a client's device currently reports, in this order: a fresh sighting, the radio rule, the signal bands, then the area of the access point the client is connected to.
 
+## Dashboard cards
+
+Two dashboard cards are made for this integration. Both are installed separately (HACS custom repositories) and follow its sensors:
+
+- [Room Presence Card](https://github.com/wmandra/lovelace-room-presence-card): who is in each room, as a list or a grid with the area pictures. With no configuration it lists every room's *People* sensor, taking the name and picture from the room's area, the people from the `people` attribute and the occupancy sensor from the `occupancy_sensor` attribute.
+- [Person Presence Card](https://github.com/wmandra/lovelace-person-presence-card): where each person is, from the *Room* sensor of their phone, with the `confidence` and `basis` attributes shown under the room (built-in short labels for every basis).
+
 ## Installation
 
 ### HACS
