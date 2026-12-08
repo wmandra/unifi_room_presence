@@ -141,6 +141,11 @@ class ApClients(_ApEntity, SensorEntity):
     def _update(self, *_: Any) -> None:
         self.async_write_ha_state()
 
+    @callback
+    def _is_person(self, data: Any) -> bool:
+        """Event filter: a person entity changed. Home Assistant needs it to be a callback."""
+        return str(data["entity_id"]).startswith("person.")
+
     async def async_added_to_hass(self) -> None:
         """Follow the clients, the people and the trackers."""
         self.async_on_remove(
@@ -150,7 +155,7 @@ class ApClients(_ApEntity, SensorEntity):
             self.hass.bus.async_listen(
                 EVENT_STATE_CHANGED,
                 self._update,
-                event_filter=lambda data: data["entity_id"].startswith("person."),
+                event_filter=self._is_person,
             )
         )
         for signal in (self.hub.signal_summary, self.hub.signal_guests):

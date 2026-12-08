@@ -1135,3 +1135,35 @@ def test_a_tracker_carries_its_device_info_and_the_info_is_built_in_one_go():
     # A client the controller does not know has no name.
     bare = tracker_mod.ClientTracker(_make_hub(), mac)._attr_device_info
     assert "name" not in bare
+
+
+def test_every_event_filter_is_a_method_marked_as_a_callback():
+    """Home Assistant refuses an event_filter that is not a callback; the stand-ins hide that."""
+    import ast
+
+    pkg = ROOT / "custom_components" / "unifi_room_presence"
+    problems = []
+    for path in sorted(pkg.glob("*.py")):
+        tree = ast.parse(path.read_text())
+        methods = {}
+        for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
+            for fn in (n for n in cls.body if isinstance(n, ast.FunctionDef)):
+                methods[(cls.name, fn.name)] = fn
+        for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
+            for call in (n for n in ast.walk(cls) if isinstance(n, ast.Call)):
+                for kw in call.keywords:
+                    if kw.arg != "event_filter":
+                        continue
+                    target = kw.value
+                    if not (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self"):
+                        problems.append(f"{path.name}: event_filter is not a self method")
+                        continue
+                    # The method may come from a base class of this module.
+                    candidates = [fn for (c, name), fn in methods.items() if name == target.attr]
+                    marked = any(
+                        any(getattr(d, "id", None) == "callback" for d in fn.decorator_list)
+                        for fn in candidates
+                    )
+                    if not marked:
+                        problems.append(f"{path.name}: {target.attr} is not decorated with @callback")
+    assert problems == []
