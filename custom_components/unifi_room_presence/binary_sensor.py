@@ -1,4 +1,4 @@
-"""Binary sensors: controller connection and guests present."""
+"""Binary sensors: controller connection, guests present, and room occupancy."""
 
 from __future__ import annotations
 
@@ -13,8 +13,9 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from .const import DOMAIN, KIND_OCCUPIED
 from .hub import Hub
+from .room_people import RoomEntity, async_setup_room_entities
 
 
 async def async_setup_entry(
@@ -28,6 +29,9 @@ async def async_setup_entry(
     if hub.track_guests:
         entities.append(GuestsPresent(hub))
     async_add_entities(entities)
+    async_setup_room_entities(
+        hass, entry, hub, async_add_entities, "binary_sensor", KIND_OCCUPIED, RoomOccupied
+    )
 
 
 class _HubEntity(BinarySensorEntity):
@@ -106,3 +110,19 @@ class GuestsPresent(_HubEntity):
     @callback
     def _update(self) -> None:
         self.async_write_ha_state()
+
+
+class RoomOccupied(RoomEntity, BinarySensorEntity):
+    """Whether a room is occupied: someone is placed there, or its sensor says so."""
+
+    kind = KIND_OCCUPIED
+    _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
+    _attr_translation_key = "occupied"
+
+    @property
+    def is_on(self) -> bool:
+        """Return True when anyone is in the room or its occupancy sensor is on."""
+        if self._people:
+            return True
+        sensor = self._occupancy_sensor()
+        return bool(sensor) and self.hass.states.is_state(sensor, "on")

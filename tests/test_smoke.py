@@ -332,6 +332,56 @@ def test_room_people_sensor_starts_empty_on_a_device_of_its_own():
     assert "via_device" not in info
 
 
+def test_room_occupied_is_on_for_people_or_the_occupancy_sensor():
+    binary_mod = _load("binary_sensor")
+    rooms_mod = _load("rooms")
+    area = SimpleNamespace(id="area1", name="Kitchen")
+    occupied = binary_mod.RoomOccupied(_make_hub(), area)
+    assert occupied._attr_unique_id == "room-area1-occupied"
+    assert occupied._attr_translation_key == "occupied"
+    assert occupied._attr_device_info["identifiers"] == {("unifi_room_presence", "room-area1")}
+    assert occupied.available is True
+
+    on = {"binary_sensor.kitchen": "on"}
+    block = {"rooms": {"kitchen": {"occupancy_sensor": "binary_sensor.kitchen"}, "den": {}}}
+    rooms = rooms_mod.parse_rooms(block)
+
+    def hass(sensor_state, data=None):
+        return SimpleNamespace(
+            data={_load("const").DATA_ROOMS: rooms} if data is None else data,
+            states=SimpleNamespace(
+                get=lambda eid: None,
+                is_state=lambda eid, st: sensor_state.get(eid) == st,
+            ),
+        )
+
+    occupied.hass = hass({})
+    assert occupied.is_on is False
+    occupied.hass = hass(on)
+    assert occupied.is_on is True
+    occupied.hass = hass({"binary_sensor.kitchen": "off"})
+    assert occupied.is_on is False
+    occupied._people = ("person.alice",)
+    assert occupied.is_on is True
+    assert occupied.extra_state_attributes["people"] == ["person.alice"]
+    assert occupied.extra_state_attributes["occupancy_sensor"] == "binary_sensor.kitchen"
+    occupied._people = ()
+    occupied.hass = hass(on, data={})
+    assert occupied.is_on is False
+
+
+def test_occupied_sensor_is_a_room_occupancy_binary_sensor_with_icons():
+    import json
+    binary_mod = _load("binary_sensor")
+    assert binary_mod.RoomOccupied._attr_device_class == binary_mod.BinarySensorDeviceClass.OCCUPANCY
+    root = Path(__file__).resolve().parent.parent / "custom_components" / "unifi_room_presence"
+    for name in ("strings.json", "translations/en.json"):
+        data = json.loads((root / name).read_text())
+        assert data["entity"]["binary_sensor"]["occupied"]["name"] == "Occupied"
+    icons = json.loads((root / "icons.json").read_text())
+    assert icons["entity"]["binary_sensor"]["occupied"]["state"]["on"]
+
+
 def test_person_for_finds_the_person_listing_the_tracker():
     hub = _make_hub()
     hub.hass = SimpleNamespace(

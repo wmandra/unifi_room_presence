@@ -68,6 +68,9 @@
       },
       "guests_present": {
         "name": "Guests present"
+      },
+      "occupied": {
+        "name": "Occupied"
       }
     },
     "sensor": {

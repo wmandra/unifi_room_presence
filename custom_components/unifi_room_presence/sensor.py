@@ -49,6 +49,12 @@ from .finder import Context, Occupant, place
 from .occupants import Observation, occupants, winners
 from .people import PersonConfig
 from .radio import radio_room
+from .room_people import (
+    RoomEntity,
+    async_setup_room_entities,
+    person_observations,
+    room_unique_id,
+)
 from .rooms import RoomsConfig
 from .settings import Settings
 from .room import RoomResult, find_room
@@ -71,100 +77,22 @@ async def async_setup_entry(
         async_add_entities,
         lambda hub, mac: [ClientRoom(hub, mac), ClientDistance(hub, mac)],
     )
-    _async_setup_room_people(hass, entry, hub, async_add_entities)
-
-
-def _room_unique_id(area_id: str) -> str:
-    return f"room-{area_id}-{KIND_PEOPLE}"
-
-
-def _person_observations(hass: HomeAssistant) -> list[Observation]:
-    """Return the Room sensor reading of every tracker of this integration, per person."""
-    registry = er.async_get(hass)
-    found: list[Observation] = []
-    for person in hass.states.async_all("person"):
-        for tracker_id in person.attributes.get("device_trackers") or []:
-            tracker = registry.async_get(tracker_id)
-            if tracker is None or tracker.platform != DOMAIN or not tracker.device_id:
-                continue
-            for reg in er.async_entries_for_device(registry, tracker.device_id):
-                if not (
-                    reg.domain == "sensor"
-                    and reg.platform == DOMAIN
-                    and reg.unique_id.endswith(f"-{KIND_ROOM}")
-                ):
-                    continue
-                state = hass.states.get(reg.entity_id)
-                if state is None or state.state in ("unknown", "unavailable"):
-                    continue
-                found.append(
-                    Observation(
-                        person.entity_id,
-                        state.state,
-                        int(state.attributes.get("confidence") or 0),
-                        state.last_updated.timestamp(),
-                        tracker_id,
-                    )
-                )
-    return found
-
-
-@callback
-def _async_setup_room_people(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-    hub: Hub,
-    async_add_entities: AddConfigEntryEntitiesCallback,
-) -> None:
-    """Give each configured room that is an Area a device with a People sensor.
-
-    Follows the configuration (after a reload) and the areas: a room appears
-    when its area exists, and goes when it is no longer configured.
-    """
-    added: set[str] = set()
-
-    @callback
-    def _sync(*_: Any) -> None:
-        areas = ar.async_get(hass)
-        rooms: RoomsConfig = hass.data.get(DATA_ROOMS) or RoomsConfig({})
-        wanted = {}
-        for room in rooms:
-            area = areas.async_get_area_by_name(room.name)
-            if area is not None:
-                wanted[area.id] = area
-
-        registry = er.async_get(hass)
-        devices = dr.async_get(hass)
-        for reg in er.async_entries_for_config_entry(registry, entry.entry_id):
-            if reg.domain != "sensor" or not reg.unique_id.startswith("room-"):
-                continue
-            if not reg.unique_id.endswith(f"-{KIND_PEOPLE}"):
-                continue
-            area_id = reg.unique_id[len("room-") : -len(f"-{KIND_PEOPLE}")]
-            if area_id in wanted:
-                continue
-            added.discard(area_id)
-            registry.async_remove(reg.entity_id)
-            if reg.device_id and not er.async_entries_for_device(
-                registry, reg.device_id
-            ):
-                devices.async_remove_device(reg.device_id)
-
-        new = [
-            RoomPeople(hub, area) for area_id, area in wanted.items()
-            if area_id not in added
-        ]
-        added.update(entity.area_id for entity in new)
-        if new:
-            async_add_entities(new)
-
-    _sync()
-    entry.async_on_unload(
-        async_dispatcher_connect(hass, hub.signal_config, _sync)
+    async_setup_room_entities(
+        hass, entry, hub, async_add_entities, "sensor", KIND_PEOPLE, RoomPeople
     )
-    entry.async_on_unload(
-        hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, _sync)
-    )
+
+
+class RoomPeople(RoomEntity, SensorEntity):
+    """The people in a room: how many, and who as an attribute."""
+
+    kind = KIND_PEOPLE
+    _attr_translation_key = "people"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    @property
+    def native_value(self) -> int:
+        """Return how many people are in the room."""
+        return len(self._people)
 
 
 class GuestDevices(SensorEntity):
@@ -337,11 +265,11 @@ class ClientRoom(_ClientLookup, SensorEntity):
         if area is None:
             return []
         entity_id = er.async_get(self.hass).async_get_entity_id(
-            "sensor", DOMAIN, _room_unique_id(area.id)
+            "sensor", DOMAIN, room_unique_id(area.id, KIND_PEOPLE)
         )
         state = self.hass.states.get(entity_id) if entity_id else None
         people = (state.attributes.get("people") if state else None) or []
-        best = winners(_person_observations(self.hass))
+        best = winners(person_observations(self.hass))
         inside: list[Occupant] = []
         for person in people:
             ap_area, signal = None, None
@@ -605,102 +533,3 @@ class ClientDistance(_ClientLookup, SensorEntity):
         self._refresh()
 
 
-class RoomPeople(SensorEntity):
-    """The people in a room: how many, and who as an attribute.
-
-    A person is in the room their most confident tracker's Room sensor says,
-    for every person that has one of this integration's trackers. The room is
-    matched by the name of its area, without regard to case.
-    """
-
-    _attr_should_poll = False
-    _attr_has_entity_name = True
-    _attr_translation_key = "people"
-    _attr_state_class = SensorStateClass.MEASUREMENT
-
-    def __init__(self, hub: Hub, area: ar.AreaEntry) -> None:
-        """Initialize the sensor."""
-        self.hub = hub
-        self.area_id = area.id
-        self._area_name = area.name
-        self._attr_unique_id = _room_unique_id(area.id)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"room-{area.id}")},
-            name=area.name,
-            manufacturer=MANUFACTURER,
-            model="Room",
-            entry_type=dr.DeviceEntryType.SERVICE,
-            suggested_area=area.name,
-        )
-        self._people: tuple[str, ...] = ()
-
-    @property
-    def available(self) -> bool:
-        """Never unavailable."""
-        return True
-
-    @property
-    def native_value(self) -> int:
-        """Return how many people are in the room."""
-        return len(self._people)
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the person entities and their names, and the occupancy sensor."""
-        rooms: RoomsConfig = self.hass.data.get(DATA_ROOMS) or RoomsConfig({})
-        room = rooms.get(self._area_name)
-        return {
-            "people": list(self._people),
-            "names": [self._name(person) for person in self._people],
-            "occupancy_sensor": room.occupancy_sensor if room else None,
-        }
-
-    def _name(self, person: str) -> str:
-        """The friendly name of a person entity, or its id without the domain."""
-        state = self.hass.states.get(person)
-        name = state.attributes.get("friendly_name") if state else None
-        return str(name) if name else person.split(".", 1)[-1]
-
-    def _observations(self) -> list[Observation]:
-        return _person_observations(self.hass)
-
-    @callback
-    def _refresh(self) -> bool:
-        area = ar.async_get(self.hass).async_get_area(self.area_id)
-        if area is not None:
-            self._area_name = area.name
-        people = occupants(self._area_name, self._observations())
-        changed = people != self._people
-        self._people = people
-        return changed
-
-    @callback
-    def _on_change(self, *_: Any) -> None:
-        if self._refresh():
-            self.async_write_ha_state()
-
-    @callback
-    def _is_input(self, event_data: Any) -> bool:
-        entity_id: str = event_data["entity_id"]
-        if entity_id.startswith("person."):
-            return True
-        if not entity_id.startswith("sensor."):
-            return False
-        reg = er.async_get(self.hass).async_get(entity_id)
-        return (
-            reg is not None
-            and reg.platform == DOMAIN
-            and reg.unique_id.endswith(f"-{KIND_ROOM}")
-        )
-
-    async def async_added_to_hass(self) -> None:
-        """Follow the people and their Room sensors."""
-        self.async_on_remove(
-            self.hass.bus.async_listen(
-                EVENT_STATE_CHANGED, self._on_change, event_filter=self._is_input
-            )
-        )
-        self.async_on_remove(
-            self.hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, self._on_change)
-        )
-        self._refresh()
