@@ -323,10 +323,11 @@ def test_room_people_sensor_starts_empty_on_a_device_of_its_own():
         "people": [], "names": [], "guests": [], "occupancy_sensor": "binary_sensor.kitchen"}
     people._people = ("person.alice", "person.bob")
     assert people.extra_state_attributes["names"] == ["Alice A", "bob"]
-    people._guests = ("iPhone",)
+    people._guests = ("device_tracker.room_presence_iphone",)
     attrs = people.extra_state_attributes
-    assert attrs["names"] == ["Alice A", "bob", "Guest"]
-    assert attrs["people"] == ["person.alice", "person.bob"] and attrs["guests"] == ["iPhone"]
+    assert attrs["names"] == ["Alice A", "bob"]
+    assert attrs["people"] == ["person.alice", "person.bob"]
+    assert attrs["guests"] == ["device_tracker.room_presence_iphone"]
     assert people.native_value == 2
     people._guests = ()
     people._people = ()
@@ -378,17 +379,19 @@ def test_room_occupied_is_on_for_people_or_the_occupancy_sensor():
     occupied.hass = hass(on, data={})
     assert occupied.is_on is False
     occupied.hass = hass({})
-    occupied._guests = ("iPhone",)
+    occupied._guests = ("device_tracker.room_presence_iphone",)
     assert occupied.is_on is True
     assert occupied.extra_state_attributes["names"] == ["Guest"]
-    assert occupied.extra_state_attributes["guests"] == ["iPhone"]
+    assert occupied.extra_state_attributes["guests"] == ["device_tracker.room_presence_iphone"]
     assert occupied.extra_state_attributes["people"] == []
+    occupied._people = ("person.alice",)
+    assert occupied.extra_state_attributes["names"] == ["alice", "Guest"]
 
 
 def test_guests_in_matches_the_room_without_regard_to_case():
     mod = _load("room_people")
-    placed = [("TV", "kitchen"), ("iPhone", " Kitchen "), ("Pad", "Den")]
-    assert mod.guests_in("Kitchen", placed) == ("TV", "iPhone")
+    placed = [("device_tracker.tv", "kitchen"), ("device_tracker.iphone", " Kitchen "), ("device_tracker.pad", "Den")]
+    assert mod.guests_in("Kitchen", placed) == ("device_tracker.iphone", "device_tracker.tv")
     assert mod.guests_in("Attic", placed) == ()
 
 

@@ -132,11 +132,15 @@ class RoomOccupied(RoomEntity, BinarySensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Like the People sensor, but `names` reads Clear or Unknown when nobody is placed.
+        """Like the People sensor, but `names` also reads Guest, Clear or Unknown.
 
-        Unknown means the room's occupancy sensor is on and nobody is placed there.
+        Guest is added when a guest device is placed in the room. With nobody
+        and no guest placed, `names` is Clear, or Unknown when the room's
+        occupancy sensor is on.
         """
         attrs = super().extra_state_attributes
-        if not self._people and not self._guests:
+        if self._guests:
+            attrs["names"] = [*attrs["names"], "Guest"]
+        elif not self._people:
             attrs["names"] = "Unknown" if self._sensor_on() else "Clear"
         return attrs

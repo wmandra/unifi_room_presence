@@ -69,19 +69,19 @@ def person_observations(hass: HomeAssistant) -> list[Observation]:
 
 
 def guest_rooms(hass: HomeAssistant, hub: Hub) -> list[tuple[str, str]]:
-    """Return (name, room) for every connected guest device that has a room."""
+    """Return (entity_id, room) for every connected guest device that has a room."""
     found: list[tuple[str, str]] = []
     for tracker in hub.trackers.values():
         if not (tracker.is_connected and tracker.is_guest):
             continue
         state = _tracker_room_state(hass, tracker.entity_id)
         if state is not None:
-            found.append((tracker.display_name, state.state))
+            found.append((tracker.entity_id, state.state))
     return found
 
 
 def guests_in(room: str, placed: list[tuple[str, str]]) -> tuple[str, ...]:
-    """Return the names of the guest devices in a room, ignoring case."""
+    """Return the entity ids of the guest devices in a room, ignoring case."""
     wanted = room.strip().casefold()
     return tuple(sorted(n for n, r in placed if r.strip().casefold() == wanted))
 
@@ -128,13 +128,10 @@ class RoomEntity:
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the person entities, their names (plus Guest), the guest devices and the occupancy sensor."""
-        names = [self._name(person) for person in self._people]
-        if self._guests:
-            names.append("Guest")
+        """Return the person entities and their names, the guest device entities and the occupancy sensor."""
         return {
             "people": list(self._people),
-            "names": names,
+            "names": [self._name(person) for person in self._people],
             "guests": list(self._guests),
             "occupancy_sensor": self._occupancy_sensor(),
         }
