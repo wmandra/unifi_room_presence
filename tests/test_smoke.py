@@ -359,10 +359,13 @@ def test_room_occupied_is_on_for_people_or_the_occupancy_sensor():
     assert occupied.is_on is False
     occupied.hass = hass(on)
     assert occupied.is_on is True
+    assert occupied.extra_state_attributes["names"] == "Unknown"
     occupied.hass = hass({"binary_sensor.kitchen": "off"})
     assert occupied.is_on is False
+    assert occupied.extra_state_attributes["names"] == "Clear"
     occupied._people = ("person.alice",)
     assert occupied.is_on is True
+    assert occupied.extra_state_attributes["names"] == ["alice"]
     assert occupied.extra_state_attributes["people"] == ["person.alice"]
     assert occupied.extra_state_attributes["occupancy_sensor"] == "binary_sensor.kitchen"
     occupied._people = ()

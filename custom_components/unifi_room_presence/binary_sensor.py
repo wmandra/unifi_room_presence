@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
@@ -119,10 +121,22 @@ class RoomOccupied(RoomEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
     _attr_translation_key = "occupied"
 
+    def _sensor_on(self) -> bool:
+        sensor = self._occupancy_sensor()
+        return bool(sensor) and self.hass.states.is_state(sensor, "on")
+
     @property
     def is_on(self) -> bool:
         """Return True when anyone is in the room or its occupancy sensor is on."""
-        if self._people:
-            return True
-        sensor = self._occupancy_sensor()
-        return bool(sensor) and self.hass.states.is_state(sensor, "on")
+        return bool(self._people) or self._sensor_on()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Like the People sensor, but `names` reads Clear or Unknown when nobody is placed.
+
+        Unknown means the room's occupancy sensor is on and nobody is placed there.
+        """
+        attrs = super().extra_state_attributes
+        if not self._people:
+            attrs["names"] = "Unknown" if self._sensor_on() else "Clear"
+        return attrs
