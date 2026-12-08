@@ -134,3 +134,17 @@ def test_schema_version_is_not_an_unknown_setting_and_does_not_change_the_values
     log, say = _warned()
     parsed = settings.parse_settings(_block(1, loiter_hold=30), say)
     assert parsed.loiter_hold == 30 and log == []
+
+
+def test_min_confidence_defaults_to_zero_and_is_read():
+    assert settings.parse_settings(None).min_confidence == 0
+    assert settings.parse_settings({"settings": {"min_confidence": 30}}).min_confidence == 30
+    assert settings.parse_settings({"settings": {"min_confidence": 45.4}}).min_confidence == 45
+    assert settings.parse_settings({"settings": {"min_confidence": 100}}).min_confidence == 100
+
+
+def test_a_bad_min_confidence_warns_and_uses_zero():
+    for bad in (-1, 101, "high", True, None, [30]):
+        log, say = _warned()
+        assert settings.parse_settings({"settings": {"min_confidence": bad}}, say).min_confidence == 0
+        assert len(log) == 1 and "min_confidence" in log[0]

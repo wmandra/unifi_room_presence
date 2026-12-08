@@ -22,6 +22,7 @@ CONF_TO = "to"
 CONF_GATE_MARGIN = "gate_margin"
 CONF_GATE_TRAP_AFTER = "gate_trap_after"
 CONF_LOITER_HOLD = "loiter_hold"
+CONF_MIN_CONFIDENCE = "min_confidence"
 CONF_SCHEMA_VERSION = "schema_version"
 
 # The version of the YAML format this integration reads. Only a breaking
@@ -42,6 +43,7 @@ class Settings:
     gate_margin: float = 5.0
     gate_trap_after: float = 600.0
     loiter_hold: float = 60.0
+    min_confidence: int = 0
 
     def is_night(self, at: time) -> bool:
         """Return True if ``at`` is between the start and end of night."""
@@ -63,6 +65,18 @@ def _seconds(
         say(f"settings: {key} {raw[key]!r} is not a number of seconds, using {default:g}")
         return default
     return value
+
+
+def _percent(
+    raw: Mapping[str, Any], key: str, default: int, say: Callable[[str], None]
+) -> int:
+    if key not in raw:
+        return default
+    value = raw[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
+        say(f"settings: {key} {value!r} is not a number from 0 to 100, using {default}")
+        return default
+    return round(value)
 
 
 def _clock(value: Any, default: time, key: str, say: Callable[[str], None]) -> time:
@@ -87,7 +101,7 @@ def parse_settings(
         return Settings()
     for key in set(raw) - {
         CONF_NIGHT, CONF_GATE_MARGIN, CONF_GATE_TRAP_AFTER, CONF_LOITER_HOLD,
-        CONF_SCHEMA_VERSION,
+        CONF_MIN_CONFIDENCE, CONF_SCHEMA_VERSION,
     }:
         say(f"settings: unknown option {key!r} ignored")
     night = raw.get(CONF_NIGHT) or {}
@@ -100,6 +114,7 @@ def parse_settings(
         gate_margin=_seconds(raw, CONF_GATE_MARGIN, 5.0, say),
         gate_trap_after=_seconds(raw, CONF_GATE_TRAP_AFTER, 600.0, say),
         loiter_hold=_seconds(raw, CONF_LOITER_HOLD, 60.0, say),
+        min_confidence=_percent(raw, CONF_MIN_CONFIDENCE, 0, say),
     )
 
 

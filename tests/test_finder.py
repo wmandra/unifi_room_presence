@@ -279,3 +279,33 @@ def test_gathering_also_starts_from_the_rooms_named_in_gathers_from():
     assert (r.room, r.basis, r.confidence) == ("great room", "context", 79)
     r = place("hall2", -50)
     assert (r.room, r.basis) == (None, "no_match")
+
+
+def test_min_confidence_zero_changes_nothing():
+    r = place("wc", -50)
+    assert (r.room, r.basis, r.confidence) == ("wc1", "order", 35)
+
+
+def test_a_result_below_min_confidence_names_no_room_but_keeps_what_it_found():
+    ctx = make()
+    ctx.settings = parse_settings({"settings": {"min_confidence": 40}})
+    r = finder.place(ctx, "wc", -50)
+    assert r.room is None
+    assert (r.basis, r.confidence) == ("order", 35)
+    assert r.candidates == ("wc1", "wc2")
+
+
+def test_a_result_at_or_above_min_confidence_is_kept():
+    ctx = make()
+    ctx.settings = parse_settings({"settings": {"min_confidence": 35}})
+    assert finder.place(ctx, "wc", -50).room == "wc1"
+    ctx.settings = parse_settings({"settings": {"min_confidence": 36}})
+    assert finder.place(ctx, "wc", -50).room is None
+
+
+def test_min_confidence_counts_the_penalties():
+    # A kitchen result on the weaker band has no signal penalty; without a signal it loses 25.
+    ctx = make()
+    ctx.settings = parse_settings({"settings": {"min_confidence": 70}})
+    assert finder.place(ctx, "kitchen", -50).room == "kitchen"      # single, 85
+    assert finder.place(ctx, "kitchen", None).room is None           # 85 - 25 = 60

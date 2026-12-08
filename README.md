@@ -95,10 +95,13 @@ unifi_room_presence:
     gate_margin: 5
     gate_trap_after: 600
     loiter_hold: 60
+    min_confidence: 0
     schema_version: 1
 ```
 
-Seconds, except `night` and `schema_version`. The values shown are the defaults. `night` is when `night_avoid` applies and when a person's own bedroom is the last guess; `gate_margin`, `gate_trap_after` and `loiter_hold` are explained under the Room sensor.
+Seconds, except `night`, `min_confidence` and `schema_version`. The values shown are the defaults. `night` is when `night_avoid` applies and when a person's own bedroom is the last guess; `gate_margin`, `gate_trap_after` and `loiter_hold` are explained under the Room sensor.
+
+`min_confidence` (0 to 100, default 0, which changes nothing) is the lowest confidence the room finder may answer with. A result below it names no room: the Room sensor is unknown, as for `no_match`, and its `basis`, `confidence` and `candidates` attributes still show what the finder found. It applies to the finder's own steps (not to a sighting or a radio rule). A value outside 0 to 100 is ignored with a warning.
 
 `schema_version` is the version of this YAML format, 1 today. Leave it out and it is read as 1. A configuration needs it only after a breaking change to the format: the integration then reads an older file as the version it names, logs a warning, and migrates it. A version newer than the integration reads, or one that is not a whole number of 1 or more, stops the configuration from loading with an error. New optional keys never raise the version.
 

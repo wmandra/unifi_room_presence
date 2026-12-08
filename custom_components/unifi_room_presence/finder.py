@@ -79,7 +79,7 @@ class Context:
 
 def _result(
     room: str | None, why: str, candidates: Sequence[str], *, has_signal: bool,
-    edge: bool, stale: bool, bypassed: bool,
+    edge: bool, stale: bool, bypassed: bool, minimum: int = 0,
 ) -> RoomResult:
     if why == "no_match":
         return RoomResult(room=None, basis=why, confidence=0, candidates=tuple(candidates))
@@ -91,6 +91,10 @@ def _result(
     if bypassed:
         penalty += PENALTY_GATE_BYPASSED
     confidence = min(max(BASE_CONFIDENCE.get(why, 50) - penalty, 5), 100)
+    if confidence < minimum:
+        # Too weak to name a room (settings: min_confidence). The basis, the
+        # confidence and the candidates stay, so the guess can still be looked at.
+        return RoomResult(None, basis=why, confidence=confidence, candidates=tuple(candidates))
     return RoomResult(room, basis=why, confidence=confidence, candidates=tuple(candidates))
 
 
@@ -133,6 +137,7 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
         return _result(
             room, why, cands, has_signal=has_signal, edge=edge, stale=stale,
             bypassed=_key(room) in bypassed_rooms if room else False,
+            minimum=settings.min_confidence,
         )
 
     # 3. must_be_on pruning: removes candidates, never adds
