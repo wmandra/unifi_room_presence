@@ -26,6 +26,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 
 from . import guest
+from .client_entities import client_device_info
 from .const import (
     CLIENT_CONNECTED_ATTRIBUTES,
     CLIENT_STATIC_ATTRIBUTES,
@@ -96,8 +97,10 @@ class ClientTracker(ScannerEntity):
         self._cancel_timer: CALLBACK_TYPE | None = None
         self._last_summary: tuple[bool, bool] | None = None
 
-        # The base class makes the MAC the unique ID and ignores any device
-        # info on the entity (see async_internal_added_to_hass for the device).
+        # Home Assistant 2026.12 gives a tracker its own device info and warns
+        # when an integration has none. Earlier versions ignore it and use the
+        # device made in async_internal_added_to_hass.
+        self._attr_device_info = client_device_info(hub, mac)
         raw = hub.client_raw(mac)
         self._attr_name = guest.label(raw, mac) if raw else None
 

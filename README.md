@@ -163,7 +163,7 @@ The confidence is reduced by 25 without a signal, 10 within 3 dB of a band edge 
 
 Each room in `rooms:` whose name is an Area gets a device in that area with a *People* sensor. Its state is the number of people in the room, the attribute `people` lists their person entities, `names` their friendly names in the same order, and the attribute `occupancy_sensor` is the room's `occupancy_sensor` from the configuration (empty when it has none). A person is in the room that the *Room* sensor of their most confident tracker reports (the most recently updated one if equal), for every person that has one of this integration's trackers. The icon follows the count: an outline for nobody, one person for one, and several people for two or more. A connected guest device (see Guests) that has a *Room* is placed the same way: the attribute `guests` lists the entity ids of the guest devices there. `people`, `names` and the count stay people only. Room names are compared without regard to case. A room that is only a sensor, such as stairs, gets no device.
 
-Next to it each room device has an *Occupied* binary sensor (device class `occupancy`). It is on when anyone or a guest device is placed in the room, or when the room's `occupancy_sensor` is on, and carries the same `people`, `names`, `guests` and `occupancy_sensor` attributes, except that `names` ends with `Guest` when a guest device is placed, and reads `Clear` when nobody and no guest is placed and the room's sensor is off, and `Unknown` when nobody and no guest is placed but the room's sensor is on. Being a binary sensor, it gets the on/off icon colours in dashboards, including for attribute rows such as `names`. Point the room's `occupancy_sensor` at a different entity than this one, since the room finder reads it.
+Next to it each room device has an *Occupied* binary sensor (device class `occupancy`). It is on when anyone or a guest device is placed in the room, or when the room's `occupancy_sensor` is on, and carries the same `people`, `names`, `guests` and `occupancy_sensor` attributes, except that `names` ends with `Guest` when one guest device is placed (`Guests` for more than one), and reads `Clear` when nobody and no guest is placed and the room's sensor is off, and `Unknown` when nobody and no guest is placed but the room's sensor is on. Being a binary sensor, it gets the on/off icon colours in dashboards, including for attribute rows such as `names`. Point the room's `occupancy_sensor` at a different entity than this one: if it names the room's own Occupied sensor the integration logs an error once and ignores it, since the sensor would otherwise hold itself on.
 
 ### AP distance
 
@@ -265,6 +265,8 @@ A client is *flagged* as a guest when the controller sets either `is_guest` or `
 A tracker counts as linked when its entity is listed in a person's `device_trackers`.
 
 Because new trackers start disabled, a new guest device is tracked only once you enable it or turn on *Enable new trackers*.
+
+The integration logs a warning, once per problem, when a tracker is listed on two people, or when an enabled tracker is on nobody and the controller does not flag it as a guest (so it counts as a guest). Both usually mean a person was linked to the wrong device.
 
 ## Action
 

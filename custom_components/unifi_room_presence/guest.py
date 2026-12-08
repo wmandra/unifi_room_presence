@@ -42,6 +42,33 @@ def linked_trackers(values: Iterable[Any]) -> set[str]:
     return linked
 
 
+def tracker_problems(
+    persons: Mapping[str, Iterable[Any]], trackers: Mapping[str, bool]
+) -> tuple[dict[str, list[str]], list[str]]:
+    """Find the tracker setups that are probably a mistake.
+
+    ``persons`` maps each person entity to the trackers it lists; ``trackers``
+    maps each enabled tracker of this integration to whether the controller
+    flags it as a guest. Returns the trackers that two or more people list
+    (tracker to people, sorted), and the enabled trackers that nobody lists
+    and the controller does not flag: they count as guests, which is
+    probably not meant.
+    """
+    owners: dict[str, list[str]] = {}
+    for person, listed in persons.items():
+        for tracker in listed if isinstance(listed, (list, tuple, set)) else ():
+            if tracker in trackers:
+                owners.setdefault(tracker, []).append(person)
+    duplicates = {
+        tracker: sorted(people) for tracker, people in owners.items() if len(people) > 1
+    }
+    orphans = sorted(
+        tracker for tracker, flagged in trackers.items()
+        if not flagged and tracker not in owners
+    )
+    return duplicates, orphans
+
+
 def client_allowed(
     raw: Mapping[str, Any], ssid_filter: Iterable[str], track_guests: bool
 ) -> bool:
