@@ -8,6 +8,7 @@ from aiounifi.models.wlan import wlan_qr_code
 from homeassistant.components.image import ImageEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -20,25 +21,64 @@ def _wlan_has_passphrase(raw: dict) -> bool:
     return bool(raw.get("x_passphrase")) and bool(raw.get("name"))
 
 
+def wlan_wanted(hub: Hub, raw: dict) -> bool:
+    """Return True for a WLAN that gets a device: a guest network or one in the SSID filter."""
+    return _wlan_has_passphrase(raw) and (
+        bool(raw.get("is_guest")) or raw.get("name") in hub.ssid_filter
+    )
+
+
+def _wlan_prefix(hub: Hub) -> str:
+    return f"{hub.site}-wlan-"
+
+
+@callback
+def wlan_device_removable(hub: Hub, device: dr.DeviceEntry) -> bool:
+    """Return True if the device is a WLAN the integration no longer wants."""
+    prefix = _wlan_prefix(hub)
+    for domain, ident in device.identifiers:
+        if domain == DOMAIN and ident.startswith(prefix):
+            wlan = hub.api.wlans.get(ident[len(prefix) :])
+            return wlan is None or not wlan_wanted(hub, wlan.raw)
+    return False
+
+
+@callback
+def _remove_unwanted_devices(hass: HomeAssistant, entry: ConfigEntry, hub: Hub) -> None:
+    """Delete WLAN devices that are not wanted and have no enabled entity."""
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+    for device in dr.async_entries_for_config_entry(devices, entry.entry_id):
+        if not wlan_device_removable(hub, device):
+            continue
+        if any(
+            e.disabled_by is None
+            for e in er.async_entries_for_device(entities, device.id)
+        ):
+            continue
+        devices.async_update_device(device.id, remove_config_entry_id=entry.entry_id)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Create a QR code image for each WLAN that has a passphrase."""
+    """Create a QR code image for each guest WLAN and each WLAN in the SSID filter."""
     hub: Hub = entry.runtime_data
     seen: set[str] = set()
 
     @callback
     def _add(wlan_id: str) -> None:
         wlan = hub.api.wlans.get(wlan_id)
-        if wlan is None or wlan_id in seen or not _wlan_has_passphrase(wlan.raw):
+        if wlan is None or wlan_id in seen or not wlan_wanted(hub, wlan.raw):
             return
         seen.add(wlan_id)
         async_add_entities([WlanQrImage(hub, wlan_id)])
 
     for wlan_id in list(hub.api.wlans):
         _add(wlan_id)
+    _remove_unwanted_devices(hass, entry, hub)
 
     @callback
     def _wlan_event(event: ItemEvent, wlan_id: str) -> None:

@@ -20,8 +20,8 @@ The core integration's device trackers expose few attributes, and no new ones ar
 **Access point devices** (one per access point)
 - Named after the access point, with its MAC address as a connection, model and firmware. Assign each one to an area in Home Assistant. A *Clients* sensor (the clients the controller reports on the access point, with `people`, `names` and `guests` for the ones that are people or guest devices of this integration) and a *Status* diagnostic binary sensor (on while the controller reports the access point connected and adopted; attributes `adopted` and `state`, the controller's state code). Two calibration numbers for the distance estimate: *Reference signal at 1 m* (dBm, default -40) and *Path loss exponent* (default 3.0).
 
-**WLAN devices** (one per WLAN with a passphrase)
-- A *QR code* image entity that guests can scan to join. It starts enabled for WLANs the controller marks as guest networks and disabled for the others.
+**WLAN devices** (one per guest WLAN or WLAN in the SSID filter)
+- A *QR code* image entity that guests can scan to join. Only WLANs the controller marks as guest networks, or whose name is in the SSID filter, get one. Devices of other WLANs are removed when the integration loads (unless one of their entities is enabled), and can be deleted by hand.
 
 **Client devices and trackers** (one per wireless client)
 - A `device_tracker` entity per client, **disabled by default**. Enable the ones you want in the entity settings and link them to a person. The client's device, named after its alias in the controller, is created when the tracker is enabled. Home or not home follows the controller, with a configurable detection time.

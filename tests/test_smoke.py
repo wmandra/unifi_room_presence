@@ -1167,3 +1167,45 @@ def test_every_event_filter_is_a_method_marked_as_a_callback():
                     if not marked:
                         problems.append(f"{path.name}: {target.attr} is not decorated with @callback")
     assert problems == []
+
+
+def _wlan_hub(ssid_filter, wlans):
+    return SimpleNamespace(
+        site="default",
+        ssid_filter=ssid_filter,
+        api=SimpleNamespace(
+            wlans={k: SimpleNamespace(raw=v) for k, v in wlans.items()}
+        ),
+    )
+
+
+def test_only_guest_or_filtered_wlans_are_wanted():
+    image = _load("image")
+    guest = {"name": "Guest", "x_passphrase": "p", "is_guest": True}
+    home = {"name": "Home", "x_passphrase": "p"}
+    iot = {"name": "IoT", "x_passphrase": "p"}
+    open_net = {"name": "Open", "is_guest": True}
+    hub = _wlan_hub(["Home"], {})
+    assert image.wlan_wanted(hub, guest)
+    assert image.wlan_wanted(hub, home)
+    assert not image.wlan_wanted(hub, iot)
+    assert not image.wlan_wanted(hub, open_net)
+
+
+def test_unwanted_wlan_device_is_removable_and_others_are_not():
+    image = _load("image")
+    hub = _wlan_hub(
+        [],
+        {
+            "a": {"name": "Guest", "x_passphrase": "p", "is_guest": True},
+            "b": {"name": "IoT", "x_passphrase": "p"},
+        },
+    )
+
+    def device(ident):
+        return SimpleNamespace(identifiers={("unifi_room_presence", ident)})
+
+    assert not image.wlan_device_removable(hub, device("default-wlan-a"))
+    assert image.wlan_device_removable(hub, device("default-wlan-b"))
+    assert image.wlan_device_removable(hub, device("default-wlan-gone"))
+    assert not image.wlan_device_removable(hub, device("room-xyz"))

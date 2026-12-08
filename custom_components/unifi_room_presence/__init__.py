@@ -21,7 +21,11 @@ from homeassistant.exceptions import (
     HomeAssistantError,
     ServiceValidationError,
 )
-from homeassistant.helpers import area_registry as ar, config_validation as cv
+from homeassistant.helpers import (
+    area_registry as ar,
+    config_validation as cv,
+    device_registry as dr,
+)
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.reload import async_integration_yaml_config
@@ -330,3 +334,13 @@ async def _async_options_updated(
 ) -> None:
     """Reload when the options change."""
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device: dr.DeviceEntry
+) -> bool:
+    """Let the user delete a WLAN device the integration does not want."""
+    from .image import wlan_device_removable  # noqa: PLC0415
+
+    hub = getattr(entry, "runtime_data", None)
+    return hub is not None and wlan_device_removable(hub, device)
