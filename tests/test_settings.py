@@ -54,3 +54,83 @@ def test_bad_values_warn_and_use_the_default():
     }}, messages.append)
     assert s == settings.Settings()
     assert len(messages) == 4
+
+
+# ----------------------------------------------------------- schema_version
+
+
+def _block(version=None, **extra):
+    inner = dict(extra)
+    if version is not None:
+        inner["schema_version"] = version
+    return {"settings": inner}
+
+
+def _warned():
+    log = []
+    return log, log.append
+
+
+def test_schema_version_missing_is_one_and_silent_while_the_schema_is_one():
+    log, say = _warned()
+    for block in (None, {}, {"settings": None}, {"settings": {}}, _block(night={})):
+        assert settings.schema_version(block, say) == 1
+    assert log == []
+
+
+def test_schema_version_missing_warns_once_the_schema_is_newer():
+    log, say = _warned()
+    assert settings.schema_version({}, say, current=2) == 1
+    assert len(log) == 1 and "not set" in log[0] and "version 2" in log[0]
+
+
+def test_schema_version_is_read_and_the_same_version_is_quiet():
+    log, say = _warned()
+    assert settings.schema_version(_block(1), say) == 1
+    assert settings.schema_version(_block(2), say, current=2) == 2
+    assert log == []
+
+
+def test_schema_version_that_is_not_a_whole_number_fails():
+    import pytest
+
+    for bad in ("one", "1", 1.5, 0, -1, True, [], {}):
+        with pytest.raises(settings.SchemaVersionError):
+            settings.schema_version(_block(bad))
+
+
+def test_schema_version_newer_than_the_integration_fails_loudly():
+    import pytest
+
+    with pytest.raises(settings.SchemaVersionError) as err:
+        settings.schema_version(_block(2))
+    assert "newer" in str(err.value) and "update the integration" in str(err.value)
+
+
+def test_schema_version_older_warns_and_is_migrated_up():
+    log, say = _warned()
+    steps = {
+        1: lambda b: {**b, "step1": True},
+        2: lambda b: {**b, "step2": True},
+    }
+    out = settings.migrate(_block(1, loiter_hold=30), say, current=3, migrations=steps)
+    assert out["step1"] and out["step2"]
+    assert out["settings"]["loiter_hold"] == 30
+    assert len(log) == 1 and "older" in log[0]
+    # A copy: the original is untouched.
+    original = _block(1)
+    settings.migrate(original, None, current=2, migrations={1: lambda b: {**b, "x": 1}})
+    assert "x" not in original
+
+
+def test_migrate_with_the_current_version_changes_nothing_and_none_stays_none():
+    block = _block(1, gate_margin=2)
+    assert settings.migrate(block) == block
+    assert settings.migrate(None) is None
+    assert settings.MIGRATIONS == {}  # no breaking change yet
+
+
+def test_schema_version_is_not_an_unknown_setting_and_does_not_change_the_values():
+    log, say = _warned()
+    parsed = settings.parse_settings(_block(1, loiter_hold=30), say)
+    assert parsed.loiter_hold == 30 and log == []

@@ -41,6 +41,10 @@ MODULES = [
     "occupants",
     "client_entities",
     "number",
+    "event",
+    "hub_extras",
+    "room_extras",
+    "room_people",
     "__init__",
 ]
 
@@ -556,3 +560,259 @@ def test_people_icon_follows_the_count():
     assert people["range"] == {
         "0": "mdi:account-outline", "1": "mdi:account", "2": "mdi:account-multiple",
     }
+
+
+# ------------------------------------------------------------ new entities
+
+
+def _room(entity_cls, hub=None, name="Den", block=None, states=None, now_on=()):
+    mod_rooms = _load("rooms")
+    area = SimpleNamespace(id="a1", name=name)
+    entity = entity_cls(hub or _make_hub(), area)
+    rp = _load("room_people")
+    # The real area registry is not there: a room's area is not looked up again.
+    rp.ar = SimpleNamespace(
+        async_get=lambda hass: SimpleNamespace(async_get_area=lambda area_id: None),
+        EVENT_AREA_REGISTRY_UPDATED="area_registry_updated",
+    )
+    on = set(now_on)
+    entity.hass = SimpleNamespace(
+        data={_load("const").DATA_ROOMS: mod_rooms.parse_rooms(block or {})},
+        states=SimpleNamespace(
+            get=lambda eid: (states or {}).get(eid),
+            is_state=lambda eid, st: st == "on" and eid in on,
+            async_all=lambda domain=None: [],
+        ),
+        is_running=True,
+    )
+    return entity
+
+
+def test_room_status_state_and_short_attributes():
+    extras = _load("room_extras")
+    rooms_mod = _load("rooms")
+    block = {"rooms": {
+        "den": {"occupancy_sensor": "binary_sensor.den_motion", "must_be_on": True,
+                "gated_by": ["stairs", {"room": "hall", "margin": 3}]},
+        "empty": {},
+        "stairs": {"loiter": True, "single_occupancy": True},
+    }}
+    cfg = rooms_mod.parse_rooms(block)
+    state, attrs = extras.room_status(cfg.get("den"))
+    assert state == "configured"
+    assert attrs == {
+        "must_be_on": True, "loiter": False, "single_occupancy": False,
+        "gated_by": ["stairs", "hall"], "occupancy_sensor": "binary_sensor.den_motion",
+    }
+    assert extras.room_status(cfg.get("empty"))[0] == "defaults"
+    assert extras.room_status(cfg.get("stairs"))[1]["loiter"] is True
+    assert extras.room_status(None) == ("defaults", {
+        "must_be_on": False, "loiter": False, "single_occupancy": False,
+        "gated_by": [], "occupancy_sensor": None})
+
+
+def test_room_status_entity_is_a_disabled_diagnostic_sensor():
+    extras = _load("room_extras")
+    entity = _room(extras.RoomStatus, block={"rooms": {"den": {"loiter": True}}})
+    assert entity._attr_unique_id == "room-a1-status"
+    assert entity._attr_entity_registry_enabled_default is False
+    assert entity.native_value == "configured"
+    assert entity.extra_state_attributes["loiter"] is True
+    other = _room(extras.RoomStatus, name="Elsewhere", block={"rooms": {"den": {}}})
+    assert other.native_value == "defaults"
+    assert entity._is_input({"entity_id": "person.a"}) is False
+
+
+def test_last_occupied_changes_only_when_the_room_becomes_occupied(monkeypatch=None):
+    extras = _load("room_extras")
+    stamps = iter(["t1", "t2", "t3"])
+    extras.dt_util = SimpleNamespace(utcnow=lambda: next(stamps), parse_datetime=lambda v: v)
+    entity = _room(extras.LastOccupied, block={"rooms": {"den": {"occupancy_sensor": "binary_sensor.m"}}})
+    assert entity._attr_unique_id == "room-a1-last-occupied"
+    assert entity.native_value is None and entity.extra_state_attributes == {}
+    on = set()
+    entity.hass.states.is_state = lambda eid, st: st == "on" and eid in on
+    entity._observations = lambda: []
+    entity.hass.states.get = lambda eid: None
+    # Starts clear: unknown, nothing set.
+    entity._refresh()
+    assert entity.native_value is None
+    on.add("binary_sensor.m")        # becomes occupied
+    entity._refresh()
+    assert entity.native_value == "t1"
+    entity._refresh()                # still occupied: unchanged
+    assert entity.native_value == "t1"
+    on.clear()                       # clear: keeps the time
+    entity._refresh()
+    assert entity.native_value == "t1"
+    on.add("binary_sensor.m")        # occupied again
+    entity._refresh()
+    assert entity.native_value == "t2"
+
+
+def test_last_occupied_already_occupied_at_start_counts_as_now_unless_restored():
+    extras = _load("room_extras")
+    extras.dt_util = SimpleNamespace(utcnow=lambda: "now", parse_datetime=lambda v: v)
+    block = {"rooms": {"den": {"occupancy_sensor": "binary_sensor.m"}}}
+    entity = _room(extras.LastOccupied, block=block, now_on=["binary_sensor.m"])
+    entity._observations = lambda: []
+    entity._refresh()
+    assert entity.native_value == "now"
+    restored = _room(extras.LastOccupied, block=block, now_on=["binary_sensor.m"])
+    restored._observations = lambda: []
+    restored._since = "earlier"
+    restored._refresh()
+    assert restored.native_value == "earlier"
+
+
+def test_entered_left_event_fires_for_changes_but_not_the_first_reading():
+    event_mod = _load("event")
+    entity = _room(event_mod.RoomEnteredLeft)
+    assert entity._attr_unique_id == "room-a1-entered-left"
+    assert entity._attr_event_types == ["person_entered", "person_left"]
+    assert entity.extra_state_attributes == {}
+    fired = []
+    entity._trigger_event = lambda kind, data=None: fired.append((kind, data["person"]))
+    entity._name = lambda person: person
+    readings = [("person.a",), ("person.a", "person.b"), ("person.b",), ()]
+    entity._observations = lambda: []
+    import custom_components.unifi_room_presence.room_people as rp
+    saved = rp.occupants
+    try:
+        seq = iter(readings)
+        rp.occupants = lambda area, obs: next(seq)
+        entity._refresh()             # first reading, not watching yet: silent
+        assert fired == []
+        entity._watching = True
+        entity._refresh()             # b enters
+        entity._refresh()             # a leaves
+        entity._refresh()             # b leaves
+    finally:
+        rp.occupants = saved
+    assert fired == [
+        ("person_entered", "person.b"),
+        ("person_left", "person.a"),
+        ("person_left", "person.b"),
+    ]
+
+
+def test_entered_left_is_silent_while_home_assistant_starts():
+    event_mod = _load("event")
+    entity = _room(event_mod.RoomEnteredLeft)
+    entity.hass.is_running = False
+    entity._watching = True
+    fired = []
+    entity._trigger_event = lambda kind, data=None: fired.append(kind)
+    import custom_components.unifi_room_presence.room_people as rp
+    saved = rp.occupants
+    try:
+        rp.occupants = lambda area, obs: ("person.a",)
+        entity._observations = lambda: []
+        entity._refresh()
+    finally:
+        rp.occupants = saved
+    assert fired == []
+
+
+def _hub_with_aps(devices, clients, trackers=None, raws=None, persons=None):
+    hub = _make_hub()
+    hub.api.devices = SimpleNamespace(values=lambda: devices.values(), get=devices.get)
+    hub.api.clients = SimpleNamespace(values=lambda: clients.values(), get=lambda m: clients.get(m))
+    hub.trackers = trackers or {}
+    hub.client_raw = lambda mac: (raws or {}).get(mac, {})
+    hub.person_for = lambda eid: (persons or {}).get(eid)
+    return hub
+
+
+def test_ap_clients_counts_clients_and_lists_people_and_guests():
+    extras = _load("hub_extras")
+    devices = {"ap:1": SimpleNamespace(raw={"type": "uap", "mac": "ap:1"}),
+               "sw:1": SimpleNamespace(raw={"type": "usw", "mac": "sw:1"})}
+    clients = {m: SimpleNamespace(raw={"ap_mac": ap}) for m, ap in
+               {"c1": "ap:1", "c2": "ap:1", "c3": "ap:2", "c4": None}.items()}
+    trackers = {
+        "c1": SimpleNamespace(entity_id="device_tracker.bill", is_connected=True, is_guest=False),
+        "c2": SimpleNamespace(entity_id="device_tracker.tv", is_connected=True, is_guest=True),
+        "c3": SimpleNamespace(entity_id="device_tracker.far", is_connected=True, is_guest=False),
+    }
+    raws = {"c1": {"ap_mac": "ap:1"}, "c2": {"ap_mac": "ap:1"}, "c3": {"ap_mac": "ap:2"}}
+    hub = _hub_with_aps(devices, clients, trackers, raws, {"device_tracker.bill": "person.bill"})
+    assert list(extras.ap_macs(hub)) == ["ap:1"]
+    sensor = extras.ApClients(hub, "ap:1")
+    sensor.hass = SimpleNamespace(states=SimpleNamespace(get=lambda e: SimpleNamespace(attributes={"friendly_name": "Bill M"})))
+    assert sensor._attr_unique_id == "ap:1-clients"
+    assert sensor.native_value == 2
+    assert sensor.extra_state_attributes == {
+        "people": ["person.bill"], "names": ["Bill M"], "guests": ["device_tracker.tv"]}
+    assert sensor._attr_device_info["identifiers"] == {("unifi_room_presence", "ap:1")}
+
+
+def test_ap_status_is_on_only_when_connected_and_adopted():
+    extras = _load("hub_extras")
+    devices = {"ap:1": SimpleNamespace(raw={"type": "uap", "mac": "ap:1", "state": 1, "adopted": True})}
+    hub = _hub_with_aps(devices, {})
+    status = extras.ApStatus(hub, "ap:1")
+    assert status._attr_unique_id == "ap:1-status"
+    assert status.is_on is True
+    assert status.extra_state_attributes == {"adopted": True, "state": 1}
+    devices["ap:1"].raw.update(state=0)
+    assert status.is_on is False
+    devices["ap:1"].raw.update(state=1, adopted=False)
+    assert status.is_on is False and status.extra_state_attributes["adopted"] is False
+    missing = extras.ApStatus(hub, "ap:9")
+    assert missing.is_on is False and missing.extra_state_attributes == {"adopted": False, "state": None}
+
+
+def test_people_not_placed_lists_people_home_without_a_room():
+    rp = _load("room_people")
+    persons = [
+        SimpleNamespace(entity_id="person.a", state="home", attributes={"friendly_name": "A"}),
+        SimpleNamespace(entity_id="person.b", state="home", attributes={}),
+        SimpleNamespace(entity_id="person.c", state="not_home", attributes={}),
+    ]
+    saved = rp.person_observations
+    try:
+        rp.person_observations = lambda hass: [_load("occupants").Observation("person.a", "Den", 80, 0.0)]
+        hass = SimpleNamespace(states=SimpleNamespace(async_all=lambda domain=None: persons))
+        assert rp.people_not_placed(hass) == ["person.b"]
+    finally:
+        rp.person_observations = saved
+
+
+def test_unknown_location_is_a_disabled_diagnostic_sensor():
+    extras = _load("hub_extras")
+    rp = _load("room_people")
+    sensor = extras.UnknownLocation(_make_hub())
+    assert sensor._attr_unique_id == "default-unknown-location"
+    assert sensor._attr_entity_registry_enabled_default is False
+    persons = {"person.b": SimpleNamespace(attributes={"friendly_name": "Bee"})}
+    sensor.hass = SimpleNamespace(states=SimpleNamespace(get=lambda e: persons.get(e)))
+    saved = extras.people_not_placed
+    try:
+        extras.people_not_placed = lambda hass: ["person.b"]
+        assert sensor.native_value == 1
+        assert sensor.extra_state_attributes == {"people": ["person.b"], "names": ["Bee"]}
+        assert sensor.available is True
+    finally:
+        extras.people_not_placed = saved
+
+
+def test_guests_present_lists_the_guest_device_names():
+    binary_mod = _load("binary_sensor")
+    hub = _make_hub()
+    hub.trackers = {
+        "a": SimpleNamespace(is_connected=True, is_guest=True, display_name="iPad"),
+        "b": SimpleNamespace(is_connected=True, is_guest=True, display_name="Alexa"),
+        "c": SimpleNamespace(is_connected=False, is_guest=True, display_name="Gone"),
+        "d": SimpleNamespace(is_connected=True, is_guest=False, display_name="Phone"),
+    }
+    sensor = binary_mod.GuestsPresent(hub)
+    assert sensor.extra_state_attributes == {"devices": ["Alexa", "iPad"]}
+    assert sensor.is_on is True
+
+
+def test_new_platform_and_kinds_are_registered():
+    const = _load("const")
+    assert "event" in const.PLATFORMS
+    assert (const.KIND_ENTERED_LEFT, const.KIND_LAST_OCCUPIED, const.KIND_STATUS) == (
+        "entered-left", "last-occupied", "status")

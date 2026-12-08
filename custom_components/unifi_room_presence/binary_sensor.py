@@ -17,6 +17,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN, KIND_OCCUPIED
 from .hub import Hub
+from .hub_extras import ApStatus, async_setup_ap_entities
 from .room_people import RoomEntity, async_setup_room_entities
 
 
@@ -34,6 +35,7 @@ async def async_setup_entry(
     async_setup_room_entities(
         hass, entry, hub, async_add_entities, "binary_sensor", KIND_OCCUPIED, RoomOccupied
     )
+    async_setup_ap_entities(hass, entry, hub, async_add_entities, ApStatus)
 
 
 class _HubEntity(BinarySensorEntity):
@@ -101,6 +103,17 @@ class GuestsPresent(_HubEntity):
             for tracker in self.hub.trackers.values()
         )
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the names of the guest devices at home, like Guest devices."""
+        return {
+            "devices": sorted(
+                tracker.display_name
+                for tracker in self.hub.trackers.values()
+                if tracker.is_connected and tracker.is_guest
+            )
+        }
+
     async def async_added_to_hass(self) -> None:
         """Follow the trackers."""
         self.async_on_remove(
@@ -121,14 +134,10 @@ class RoomOccupied(RoomEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
     _attr_translation_key = "occupied"
 
-    def _sensor_on(self) -> bool:
-        sensor = self._occupancy_sensor()
-        return bool(sensor) and self.hass.states.is_state(sensor, "on")
-
     @property
     def is_on(self) -> bool:
         """Return True when a person or a guest device is in the room, or its occupancy sensor is on."""
-        return bool(self._people) or bool(self._guests) or self._sensor_on()
+        return self.occupied()
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

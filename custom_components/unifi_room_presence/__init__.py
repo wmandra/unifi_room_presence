@@ -52,7 +52,13 @@ from .radio import (
     parse_radio,
 )
 from .rooms import CONF_ROOMS, parse_rooms
-from .settings import CONF_SETTINGS, parse_settings
+from .settings import (
+    CONF_SETTINGS,
+    SchemaVersionError,
+    migrate,
+    parse_settings,
+    schema_version,
+)
 from .sightings import SightingStore
 from .people import (
     CONF_ALMOST_NEVER,
@@ -84,9 +90,18 @@ _BAND = vol.Schema(
         vol.Optional(CONF_OVERRIDES, default=list): [dict],
     }
 )
+def _check_schema_version(block: dict | None) -> dict | None:
+    """Fail the load for a schema_version that cannot be used."""
+    try:
+        schema_version(block)
+    except SchemaVersionError as err:
+        raise vol.Invalid(str(err)) from err
+    return block
+
+
 CONFIG_SCHEMA = vol.Schema(
     {
-        DOMAIN: vol.Schema(
+        DOMAIN: vol.All(vol.Schema(
             {
                 vol.Optional(CONF_PEOPLE, default=dict): {
                     cv.entity_domain("person"): vol.Any(None, _PERSON_SCHEMA)
@@ -103,7 +118,7 @@ CONFIG_SCHEMA = vol.Schema(
                     vol.In(tuple(BAND_KEYS.values())): vol.Any(None, _BAND)
                 },
             }
-        )
+        ), _check_schema_version)
     },
     extra=vol.ALLOW_EXTRA,
 )
@@ -122,6 +137,7 @@ SIGHTING_SCHEMA = vol.Schema(
 @callback
 def _load_config(hass: HomeAssistant, block: dict | None) -> None:
     """Store the per-person and radio configuration from the YAML block."""
+    block = migrate(block, _LOGGER.warning)
     hass.data[DATA_PEOPLE] = parse_people(block)
     rules = parse_radio(block, _LOGGER.warning)
     hass.data[DATA_RADIO] = rules

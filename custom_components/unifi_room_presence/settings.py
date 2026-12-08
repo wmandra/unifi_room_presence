@@ -22,6 +22,12 @@ CONF_TO = "to"
 CONF_GATE_MARGIN = "gate_margin"
 CONF_GATE_TRAP_AFTER = "gate_trap_after"
 CONF_LOITER_HOLD = "loiter_hold"
+CONF_SCHEMA_VERSION = "schema_version"
+
+# The version of the YAML format this integration reads. Only a breaking
+# change to the format raises it; new optional keys do not. When it is raised,
+# add a function to MIGRATIONS that rewrites a version N block into N + 1.
+SCHEMA_VERSION = 1
 
 DEFAULT_NIGHT_FROM = time(21, 0, 0)
 DEFAULT_NIGHT_TO = time(5, 0, 0)
@@ -80,7 +86,8 @@ def parse_settings(
         say(f"settings: {raw!r} ignored")
         return Settings()
     for key in set(raw) - {
-        CONF_NIGHT, CONF_GATE_MARGIN, CONF_GATE_TRAP_AFTER, CONF_LOITER_HOLD
+        CONF_NIGHT, CONF_GATE_MARGIN, CONF_GATE_TRAP_AFTER, CONF_LOITER_HOLD,
+        CONF_SCHEMA_VERSION,
     }:
         say(f"settings: unknown option {key!r} ignored")
     night = raw.get(CONF_NIGHT) or {}
@@ -94,3 +101,75 @@ def parse_settings(
         gate_trap_after=_seconds(raw, CONF_GATE_TRAP_AFTER, 600.0, say),
         loiter_hold=_seconds(raw, CONF_LOITER_HOLD, 60.0, say),
     )
+
+
+class SchemaVersionError(ValueError):
+    """The configuration's schema_version cannot be used: the load must fail."""
+
+
+# Version N -> a function that returns the block rewritten for version N + 1.
+# Empty until the first breaking change to the format.
+MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+
+
+def schema_version(
+    block: Mapping[str, Any] | None,
+    warn: Callable[[str], None] | None = None,
+    *,
+    current: int | None = None,
+) -> int:
+    """Return the schema version of a configuration block, or raise.
+
+    A missing ``settings: schema_version`` is read as version 1; it warns only
+    when the integration's schema is already newer than 1, since only then is
+    the file out of date. Anything that is not a whole number of 1 or more
+    raises ``SchemaVersionError``, and so does a version newer than this
+    integration knows. An older version is accepted (migrate it with
+    ``migrate``).
+    """
+    say = warn or (lambda message: None)
+    current = SCHEMA_VERSION if current is None else current
+    raw = (block or {}).get(CONF_SETTINGS)
+    if raw is None or not isinstance(raw, Mapping) or CONF_SCHEMA_VERSION not in raw:
+        if current > 1:
+            say(
+                f"settings: schema_version is not set, reading the configuration "
+                f"as version 1; this integration reads version {current}"
+            )
+        return 1
+    value = raw[CONF_SCHEMA_VERSION]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise SchemaVersionError(
+            f"settings: schema_version {value!r} must be a whole number, 1 or more"
+        )
+    if value > current:
+        raise SchemaVersionError(
+            f"settings: schema_version {value} is newer than this integration "
+            f"reads (version {current}); update the integration or lower schema_version"
+        )
+    if value < current:
+        say(
+            f"settings: schema_version {value} is older than the current {current}; "
+            f"reading the configuration as version {value} and migrating it"
+        )
+    return value
+
+
+def migrate(
+    block: Mapping[str, Any] | None,
+    warn: Callable[[str], None] | None = None,
+    *,
+    current: int | None = None,
+    migrations: Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]] | None = None,
+) -> dict[str, Any] | None:
+    """Return the block rewritten for the current schema (a copy; same if current)."""
+    if block is None:
+        return None
+    current = SCHEMA_VERSION if current is None else current
+    steps = MIGRATIONS if migrations is None else migrations
+    version = schema_version(block, warn, current=current)
+    result = dict(block)
+    while version < current:
+        result = steps[version](result)
+        version += 1
+    return result

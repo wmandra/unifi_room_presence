@@ -37,9 +37,11 @@ from .const import (
     DEFAULT_REFERENCE_SIGNAL,
     DOMAIN,
     KIND_DISTANCE,
+    KIND_LAST_OCCUPIED,
     KIND_PEOPLE,
     KIND_ROOM,
     KIND_SIGNAL_CORRECTION,
+    KIND_STATUS,
     MANUFACTURER,
     SIGNAL_SIGHTING,
 )
@@ -58,6 +60,8 @@ from .room_people import (
 from .rooms import RoomsConfig
 from .settings import Settings
 from .room import RoomResult, find_room
+from .hub_extras import ApClients, UnknownLocation, async_setup_ap_entities
+from .room_extras import LastOccupied, RoomStatus
 
 
 async def async_setup_entry(
@@ -80,6 +84,14 @@ async def async_setup_entry(
     async_setup_room_entities(
         hass, entry, hub, async_add_entities, "sensor", KIND_PEOPLE, RoomPeople
     )
+    async_setup_room_entities(
+        hass, entry, hub, async_add_entities, "sensor", KIND_LAST_OCCUPIED, LastOccupied
+    )
+    async_setup_room_entities(
+        hass, entry, hub, async_add_entities, "sensor", KIND_STATUS, RoomStatus
+    )
+    async_add_entities([UnknownLocation(hub)])
+    async_setup_ap_entities(hass, entry, hub, async_add_entities, ApClients)
 
 
 class RoomPeople(RoomEntity, SensorEntity):

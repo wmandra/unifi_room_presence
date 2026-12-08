@@ -14,10 +14,11 @@ The core integration's device trackers expose few attributes, and no new ones ar
 
 **Controller device** (one per site)
 - A *Controller connection* diagnostic binary sensor.
-- *Guests present* (binary sensor) and *Guest devices* (sensor: the number of guest devices at home, with their names as an attribute). Only when guest tracking is on.
+- *Guests present* (binary sensor) and *Guest devices* (sensor: the number of guest devices at home, with their names as an attribute; *Guests present* carries the same names as `devices`). Only when guest tracking is on.
+- *Unknown location* (diagnostic sensor, **disabled by default**): the number of people who are home but have no room, with `people` and `names`.
 
 **Access point devices** (one per access point)
-- Named after the access point, with its MAC address as a connection, model and firmware. Assign each one to an area in Home Assistant. Two calibration numbers for the distance estimate: *Reference signal at 1 m* (dBm, default -40) and *Path loss exponent* (default 3.0).
+- Named after the access point, with its MAC address as a connection, model and firmware. Assign each one to an area in Home Assistant. A *Clients* sensor (the clients the controller reports on the access point, with `people`, `names` and `guests` for the ones that are people or guest devices of this integration) and a *Status* diagnostic binary sensor (on while the controller reports the access point connected and adopted; attributes `adopted` and `state`, the controller's state code). Two calibration numbers for the distance estimate: *Reference signal at 1 m* (dBm, default -40) and *Path loss exponent* (default 3.0).
 
 **WLAN devices** (one per WLAN with a passphrase)
 - A *QR code* image entity that guests can scan to join. It starts enabled for WLANs the controller marks as guest networks and disabled for the others.
@@ -94,9 +95,12 @@ unifi_room_presence:
     gate_margin: 5
     gate_trap_after: 600
     loiter_hold: 60
+    schema_version: 1
 ```
 
-Seconds, except `night`. The values shown are the defaults. `night` is when `night_avoid` applies and when a person's own bedroom is the last guess; `gate_margin`, `gate_trap_after` and `loiter_hold` are explained under the Room sensor.
+Seconds, except `night` and `schema_version`. The values shown are the defaults. `night` is when `night_avoid` applies and when a person's own bedroom is the last guess; `gate_margin`, `gate_trap_after` and `loiter_hold` are explained under the Room sensor.
+
+`schema_version` is the version of this YAML format, 1 today. Leave it out and it is read as 1. A configuration needs it only after a breaking change to the format: the integration then reads an older file as the version it names, logs a warning, and migrates it. A version newer than the integration reads, or one that is not a whole number of 1 or more, stops the configuration from loading with an error. New optional keys never raise the version.
 
 ### Radio rules (optional)
 
@@ -161,6 +165,8 @@ The confidence is reduced by 25 without a signal, 10 within 3 dB of a band edge 
 ### People in a room
 
 Each room in `rooms:` whose name is an Area gets a device in that area with a *People* sensor. Its state is the number of people in the room, the attribute `people` lists their person entities, `names` their friendly names in the same order, and the attribute `occupancy_sensor` is the room's `occupancy_sensor` from the configuration (empty when it has none). A person is in the room that the *Room* sensor of their most confident tracker reports (the most recently updated one if equal), for every person that has one of this integration's trackers. The icon follows the count: an outline for nobody, one person for one, and several people for two or more. A connected guest device (see Guests) that has a *Room* is placed the same way: the attribute `guests` lists the entity ids of the guest devices there. `people`, `names` and the count stay people only. Room names are compared without regard to case. A room that is only a sensor, such as stairs, gets no device.
+
+Three more entities sit on each room device. *Entered or left* is an `event` entity with the types `person_entered` and `person_left` and the event data `person` and `name`; nothing fires for who is already there when it starts or while Home Assistant starts. *Last occupied* is a timestamp sensor holding when the room last went from clear to occupied (the same reading as *Occupied*); it keeps its value across restarts and is unknown until the first time. *Status* is a diagnostic sensor, **disabled by default**, reading `configured` when the room has any option in `rooms:` and `defaults` otherwise, with the attributes `must_be_on`, `loiter`, `single_occupancy`, `gated_by` (the names of its gate rooms) and `occupancy_sensor`.
 
 Next to it each room device has an *Occupied* binary sensor (device class `occupancy`). It is on when anyone or a guest device is placed in the room, or when the room's `occupancy_sensor` is on, and carries the same `people`, `names`, `guests` and `occupancy_sensor` attributes, except that `names` ends with `Guest` when a guest device is placed, and reads `Clear` when nobody and no guest is placed and the room's sensor is off, and `Unknown` when nobody and no guest is placed but the room's sensor is on. Being a binary sensor, it gets the on/off icon colours in dashboards, including for attribute rows such as `names`. Point the room's `occupancy_sensor` at a different entity than this one, since the room finder reads it.
 

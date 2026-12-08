@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "unifi_room_presence"
 
-PLATFORMS = ["binary_sensor", "device_tracker", "image", "number", "sensor"]
+PLATFORMS = ["binary_sensor", "device_tracker", "event", "image", "number", "sensor"]
 
 # Config entry data
 CONF_SITE = "site"
@@ -46,6 +46,9 @@ KIND_DISTANCE = "distance"
 KIND_SIGNAL_CORRECTION = "signal-correction"
 KIND_PEOPLE = "people"
 KIND_OCCUPIED = "occupied"
+KIND_ENTERED_LEFT = "entered-left"
+KIND_LAST_OCCUPIED = "last-occupied"
+KIND_STATUS = "status"
 CLIENT_KINDS = (KIND_ROOM, KIND_DISTANCE, KIND_SIGNAL_CORRECTION)
 
 # Defaults for the per access point distance calibration (the macro's "a"

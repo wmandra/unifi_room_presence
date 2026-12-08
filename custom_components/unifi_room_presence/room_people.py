@@ -80,6 +80,16 @@ def guest_rooms(hass: HomeAssistant, hub: Hub) -> list[tuple[str, str]]:
     return found
 
 
+def people_not_placed(hass: HomeAssistant) -> list[str]:
+    """Return the person entities that are home but have no room, sorted."""
+    placed = {observation.person for observation in person_observations(hass)}
+    return sorted(
+        state.entity_id
+        for state in hass.states.async_all("person")
+        if state.state == "home" and state.entity_id not in placed
+    )
+
+
 def guests_in(room: str, placed: list[tuple[str, str]]) -> tuple[str, ...]:
     """Return the entity ids of the guest devices in a room, ignoring case."""
     wanted = room.strip().casefold()
@@ -125,6 +135,14 @@ class RoomEntity:
         rooms: RoomsConfig = self.hass.data.get(DATA_ROOMS) or RoomsConfig({})
         room = rooms.get(self._area_name)
         return room.occupancy_sensor if room else None
+
+    def _sensor_on(self) -> bool:
+        sensor = self._occupancy_sensor()
+        return bool(sensor) and self.hass.states.is_state(sensor, "on")
+
+    def occupied(self) -> bool:
+        """Return True when a person or a guest device is here, or the occupancy sensor is on."""
+        return bool(self._people) or bool(self._guests) or self._sensor_on()
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

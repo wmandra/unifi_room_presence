@@ -71,6 +71,22 @@
       },
       "occupied": {
         "name": "Occupied"
+      },
+      "ap_status": {
+        "name": "Status"
+      }
+    },
+    "event": {
+      "entered_or_left": {
+        "name": "Entered or left",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "person_entered": "Person entered",
+              "person_left": "Person left"
+            }
+          }
+        }
       }
     },
     "sensor": {
@@ -85,6 +101,22 @@
       },
       "people": {
         "name": "People"
+      },
+      "last_occupied": {
+        "name": "Last occupied"
+      },
+      "room_status": {
+        "name": "Status",
+        "state": {
+          "configured": "Configured",
+          "defaults": "Defaults"
+        }
+      },
+      "ap_clients": {
+        "name": "Clients"
+      },
+      "unknown_location": {
+        "name": "Unknown location"
       }
     },
     "image": {
