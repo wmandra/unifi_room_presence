@@ -32,10 +32,10 @@ DATA_ACCESS_POINTS = f"{DOMAIN}_access_points"
 DATA_ROOMS = f"{DOMAIN}_rooms"
 DATA_SETTINGS = f"{DOMAIN}_settings"
 DATA_SIGHTINGS = f"{DOMAIN}_sightings"
+DATA_SIGHTING_CONFIG = f"{DOMAIN}_sighting_config"
 SERVICE_RELOAD = "reload"
 SERVICE_REPORT_SIGHTING = "report_sighting"
 SIGNAL_SIGHTING = f"{DOMAIN}-sighting"
-DEFAULT_SIGHTING_HOLD = 60  # seconds, the macro's porch camera hold
 
 MANUFACTURER = "Ubiquiti Inc."
 

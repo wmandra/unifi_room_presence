@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from homeassistant.components.binary_sensor import (
@@ -19,6 +20,8 @@ from .const import DOMAIN, KIND_OCCUPIED
 from .hub import Hub
 from .hub_extras import ApStatus, async_setup_ap_entities
 from .room_people import RoomEntity, async_setup_room_entities
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
@@ -133,6 +136,22 @@ class RoomOccupied(RoomEntity, BinarySensorEntity):
     kind = KIND_OCCUPIED
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
     _attr_translation_key = "occupied"
+    _warned_self = False
+
+    def _sensor_on(self) -> bool:
+        sensor = self._occupancy_sensor()
+        if sensor and sensor == self.entity_id:
+            # It would hold itself on for ever: ignore it, and say so once.
+            if not self._warned_self:
+                self._warned_self = True
+                _LOGGER.error(
+                    "%s: the occupancy_sensor of room %s is this sensor itself, so it "
+                    "is ignored; point it at a different sensor",
+                    self.entity_id,
+                    self._area_name,
+                )
+            return False
+        return bool(sensor) and self.hass.states.is_state(sensor, "on")
 
     @property
     def is_on(self) -> bool:
@@ -143,13 +162,14 @@ class RoomOccupied(RoomEntity, BinarySensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Like the People sensor, but `names` also reads Guest, Clear or Unknown.
 
-        Guest is added when a guest device is placed in the room. With nobody
+        Guest (Guests for more than one) is added when guest devices are placed in the room. With nobody
         and no guest placed, `names` is Clear, or Unknown when the room's
         occupancy sensor is on.
         """
         attrs = super().extra_state_attributes
         if self._guests:
-            attrs["names"] = [*attrs["names"], "Guest"]
+            guests = "Guests" if len(self._guests) > 1 else "Guest"
+            attrs["names"] = [*attrs["names"], guests]
         elif not self._people:
             attrs["names"] = "Unknown" if self._sensor_on() else "Clear"
         return attrs

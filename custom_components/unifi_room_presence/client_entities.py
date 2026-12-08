@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -19,14 +20,16 @@ from .hub import Hub
 
 def client_device_info(hub: Hub, mac: str) -> DeviceInfo:
     """Return the device info of a client, the same device its tracker has."""
-    info = DeviceInfo(
-        connections={(CONNECTION_NETWORK_MAC, mac)},
-        via_device=(DOMAIN, hub.controller_id),
-    )
+    # Built in one go: on Home Assistant 2026.12 DeviceInfo is a dataclass and
+    # item assignment on it is deprecated.
+    kwargs: dict[str, Any] = {
+        "connections": {(CONNECTION_NETWORK_MAC, mac)},
+        "via_device": (DOMAIN, hub.controller_id),
+    }
     raw = hub.client_raw(mac)
     if raw:
-        info["name"] = guest.label(raw, mac)
-    return info
+        kwargs["name"] = guest.label(raw, mac)
+    return DeviceInfo(**kwargs)
 
 
 def enabled_tracker_macs(hass: HomeAssistant, entry: ConfigEntry) -> set[str]:

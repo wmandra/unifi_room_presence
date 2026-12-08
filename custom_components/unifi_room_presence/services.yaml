@@ -18,8 +18,16 @@ report_sighting:
       example: front porch
       selector:
         text:
+    basis:
+      example: face
+      selector:
+        text:
+    confidence:
+      selector:
+        number:
+          min: 0
+          max: 100
     hold:
-      default: 60
       selector:
         number:
           min: 1

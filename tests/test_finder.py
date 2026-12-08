@@ -190,6 +190,31 @@ def test_fallbacks_fill_an_empty_pool_and_skip_rooms_that_need_a_sensor():
     assert (r.room, r.basis, r.confidence) == ("den", "fallback", 50)
 
 
+def test_sighting_hints_narrow_a_pool_of_several_rooms():
+    base = place("hall3", -70)
+    assert base.room != "den"
+    r = place("hall3", -70, hint_rooms=("den",))
+    assert (r.room, r.basis) == ("den", "hints")
+    # A hint for a room that is not in the pool changes nothing.
+    assert place("hall3", -70, hint_rooms=("bathroom",)) == base
+
+
+def test_sighting_hints_come_before_the_aps_fallbacks_for_an_empty_pool():
+    r = place("closet", -70, hint_rooms=("kitchen",))
+    assert (r.room, r.basis) == ("kitchen", "order")  # kitchen and den, kitchen ranked first
+    assert r.candidates == ()
+    # The sighting ranking decides the order.
+    assert place("closet", -70, hint_rooms=("den", "kitchen")).room == "den"
+
+
+def test_a_sighting_hint_still_obeys_must_be_on_in_an_empty_pool():
+    # hallway needs its sensor, which is off, so only the fallback den is left.
+    r = place("closet", -70, hint_rooms=("hallway",))
+    assert (r.room, r.basis) == ("den", "fallback")
+    r = place("closet", -70, on={"hallway"}, hint_rooms=("hallway",))
+    assert r.room == "hallway"
+
+
 def test_nothing_left_is_no_match():
     r = place("attic", -70)
     assert (r.room, r.basis, r.confidence) == (None, "no_match", 0)

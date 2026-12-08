@@ -85,6 +85,7 @@ unifi_room_presence:
 - `gated_by`: rooms whose sensor must be on to enter or leave the room. An entry is a room name, or `{room, margin, trap_after}` to override the global values for that gate.
 - `special_purpose`: the room only counts while `active_when` is on. While it is on and nothing else is left, `gathers_in` names the room to place the person in when the candidates include this room or one of `gathers_from`.
 - `hints`: `{entity, state}` pairs that are hard evidence for the room. An unquoted `on` is accepted.
+- `sightings`: per-room `threshold` and `hold` for a source defined in the top-level `sightings` block (see Sightings). The source must list this room.
 
 ### Settings (optional)
 
@@ -147,7 +148,7 @@ unifi_room_presence:
 
 For a connected client the Room sensor decides in this order, and the first step that settles it gives the `basis` and its `confidence`:
 
-1. **sighting** (`face`, 95): a fresh `report_sighting` for the person, even if their phone is away.
+1. **sighting** (its own `basis`, confidence 99 by default, 100 for `manual`): the best fresh `report_sighting` for the person at or above its threshold, even if their phone is away. Weaker sightings are kept as hints (see below).
 2. **not connected**: no room.
 3. **radio rule** (`radio`, 90), if configured.
 4. **access point and signal**: the rooms of the signal band are narrowed down:
@@ -155,7 +156,7 @@ For a connected client the Room sensor decides in this order, and the first step
    - A gated room can only be entered or left while one of its gate rooms has its sensor on, or for `gate_margin` seconds after it turned off. The gates are skipped while the client has no room yet. A person in a closed gated room is held there, until `gate_trap_after` seconds have passed and the evidence no longer includes the room.
    - A single occupancy room that someone else holds is removed. When two people compete, the one on the access point listed in `ap_priority` wins, then the one already inside, then the stronger signal.
    - One room left: `sensor` (92, a `must_be_on` room), `gate` (70), `pruned` or `single` (85), or `claim` (92, a single occupancy room).
-5. **fallbacks** (`fallback`, 50), only when nothing is left.
+5. **sighting hints and fallbacks**: with several rooms left, the rooms of the person's weaker sightings narrow the pool, if any of them is in it (one room left: `hints`, 80). When nothing is left, the sightings' rooms and then the access point's `fallbacks` fill the pool (one room left: `fallback`, 50).
 6. **special purpose** (`context`, 79): a room with `special_purpose` is dropped unless its entity is on. While it is on and nothing else is left, `gathers_in` places the person there (when the candidates include the room or one named in `gathers_from`).
 7. **loiter**, when nothing is left: a loiter room the client was in less than `loiter_hold` seconds ago is kept (`loiter`, 55); otherwise `no_match`, 0, and the room is unknown.
 8. **habits** (`habit`, 75): rooms in the person's `almost_never` (and `night_avoid` at night) are dropped, never the last room.
@@ -171,13 +172,13 @@ Each room in `rooms:` whose name is an Area gets a device in that area with a *P
 
 Three more entities sit on each room device. *Entered or left* is an `event` entity with the types `person_entered` and `person_left` and the event data `person` and `name`; nothing fires for who is already there when it starts or while Home Assistant starts. *Last occupied* is a timestamp sensor holding when the room last went from clear to occupied (the same reading as *Occupied*); it keeps its value across restarts and is unknown until the first time. *Status* is a diagnostic sensor, **disabled by default**, reading `configured` when the room has any option in `rooms:` and `defaults` otherwise, with the attributes `must_be_on`, `loiter`, `single_occupancy`, `gated_by` (the names of its gate rooms) and `occupancy_sensor`.
 
-Next to it each room device has an *Occupied* binary sensor (device class `occupancy`). It is on when anyone or a guest device is placed in the room, or when the room's `occupancy_sensor` is on, and carries the same `people`, `names`, `guests` and `occupancy_sensor` attributes, except that `names` ends with `Guest` when a guest device is placed, and reads `Clear` when nobody and no guest is placed and the room's sensor is off, and `Unknown` when nobody and no guest is placed but the room's sensor is on. Being a binary sensor, it gets the on/off icon colours in dashboards, including for attribute rows such as `names`. Point the room's `occupancy_sensor` at a different entity than this one, since the room finder reads it.
+Next to it each room device has an *Occupied* binary sensor (device class `occupancy`). It is on when anyone or a guest device is placed in the room, or when the room's `occupancy_sensor` is on, and carries the same `people`, `names`, `guests` and `occupancy_sensor` attributes, except that `names` ends with `Guest` when one guest device is placed (`Guests` for more than one), and reads `Clear` when nobody and no guest is placed and the room's sensor is off, and `Unknown` when nobody and no guest is placed but the room's sensor is on. Being a binary sensor, it gets the on/off icon colours in dashboards, including for attribute rows such as `names`. Point the room's `occupancy_sensor` at a different entity than this one: if it names the room's own Occupied sensor the integration logs an error once and ignores it, since the sensor would otherwise hold itself on.
 
 ### AP distance
 
 The *AP distance* sensor estimates the distance in metres from the access point a client is on: `10 ** ((a - signal) / (10 * n))`, where `a` is the access point's *Reference signal at 1 m* (default -40 dBm) plus the device's *Signal correction*, plus 7 dB on 2.4 GHz, and `n` is the access point's *Path loss exponent* (default 3). The result is kept between 0.9 and 30 m. The attribute `confidence` is `low` on 2.4 GHz, below -67 dBm, or when the estimate went past 30 m, and `ok` otherwise. The sensor is unknown while the client is not connected.
 
-### Sightings (Face ID and similar)
+### Sightings (Face ID, a door tag, a manual fix)
 
 The action `unifi_room_presence.report_sighting` records that a person was seen in a room, for example from a camera automation:
 
@@ -186,10 +187,43 @@ action: unifi_room_presence.report_sighting
 data:
   person: person.alice
   room: front porch
-  hold: 60
+  basis: face          # optional, what saw them
+  confidence: 87       # optional, 1 to 100
+  hold: 60             # optional, seconds
 ```
 
-The sighting overrides every other source for that person, including a phone that is not home, until the hold (seconds, default 60) runs out. If several overlap, the newest wins, and an older one that is still fresh takes over again when the newer one ends. Sightings are kept in memory only.
+`person` and `room` are required. `person` must be listed under `people` and `room` under `rooms` in the `unifi_room_presence` configuration (an empty entry is enough), or the action fails. A confidence of 0 or below is silently ignored; above 99 it counts as 99. Without a `confidence` it is 99, without a `basis` it is `sighting`, and without a `hold` the hold of the basis applies (60 seconds by default). The `basis` is what the *Room* sensor reports, so any name works (a camera, a lock, a tag) without configuring anything: an unconfigured basis is a sighting with a threshold of 50 that holds for 60 seconds in any room. `manual` is built in and always has confidence 100, so it beats every other sighting; use it to place someone by hand.
+
+Every accepted call is kept in memory, per person, until its hold runs out. The room finder then uses them like this:
+
+- Step 0: the sighting with the highest confidence that is at or above its threshold decides the room (the newest wins a tie), even if the phone is away. If none qualifies, the finder carries on.
+- Hints: a sighting below its threshold, or from a `hint` source, adds its room as a candidate. After the signal bands, `must_be_on` and the gates, if several rooms are left and a sighting's room is one of them, the finder keeps only those; if no room is left, the sightings' rooms come before the access point's `fallbacks`.
+
+To change a threshold, a hold, or what counts as a hint, define the source in the `sightings:` block:
+
+```yaml
+unifi_room_presence:
+  sightings:
+    - name: face            # the basis; lowercase letters, digits and underscores
+      type: sighting        # sighting (default) or hint
+      threshold: 60         # 1 to 99, default 1
+      hold: 120             # seconds, default 60
+      rooms: [front porch, foyer]
+    - name: garage_cam
+      type: hint            # never decides a room by itself
+      threshold: 70
+      rooms: [garage]
+  rooms:
+    foyer:
+      sightings:
+        face: {threshold: 40, hold: 30}   # this room only; type cannot change
+```
+
+- With `type: sighting`, a score at or above the threshold decides step 0; a lower one is kept as a hint. With `type: hint`, a score at or above the threshold is a hint and a lower one is ignored.
+- A configured source only works in its `rooms`; a call for another room fails.
+- `name` cannot be one of the room finder's own bases (`sensor`, `gate`, `pruned`, `single`, `claim`, `fallback`, `context`, `loiter`, `no_match`, `habit`, `hints`, `occupied`, `night`, `order`, `radio`) or `sighting` or `manual`. A wrong `sightings` block fails the load, with a message in the log.
+
+Sightings are kept in memory only.
 
 The *Room* sensor on a client's device currently reports, in this order: a fresh sighting, the radio rule, the signal bands, then the area of the access point the client is connected to.
 
@@ -240,6 +274,8 @@ A client is *flagged* as a guest when the controller sets either `is_guest` or `
 A tracker counts as linked when its entity is listed in a person's `device_trackers`.
 
 Because new trackers start disabled, a new guest device is tracked only once you enable it or turn on *Enable new trackers*.
+
+The integration logs a warning, once per problem, when a tracker is listed on two people, or when an enabled tracker is on nobody and the controller does not flag it as a guest (so it counts as a guest). Both usually mean a person was linked to the wrong device.
 
 ## Action
 

@@ -75,12 +75,13 @@ def _make_hub(options=None, clients=None, clients_all=None, persons=None):
     hub_mod = _load("hub")
     hub = hub_mod.Hub.__new__(hub_mod.Hub)
     hub.hass = SimpleNamespace(
+        is_running=False,
         states=_FakeStates(
             [
                 SimpleNamespace(attributes={"device_trackers": value})
                 for value in (persons or [])
             ]
-        )
+        ),
     )
     hub.entry = SimpleNamespace(options=options or {}, entry_id="e1")
     hub.api = SimpleNamespace(
@@ -93,6 +94,7 @@ def _make_hub(options=None, clients=None, clients_all=None, persons=None):
     hub.linked = set()
     hub.trackers = {}
     hub.seen_macs = set()
+    hub._tracker_warned = set()
     return hub
 
 
@@ -546,6 +548,31 @@ def test_client_room_sensor_runs_the_finder_end_to_end():
         assert room._refresh() is True
         assert room.native_value == "hallway" and room._result.basis == "hints"
         assert room._refresh() is False  # nothing changed
+
+        # A sighting of the person decides step 0, with its own basis.
+        hub.person_for = lambda tracker_id: "person.alice"
+        store = room.hass.data[sensor_mod.DATA_SIGHTINGS]
+        now = _time.time()
+        store.report(
+            "person.alice",
+            sightings_mod.Sighting("Front Porch", "face", 88, True, now, now + 60),
+        )
+        assert room._refresh() is True
+        assert (room.native_value, room._result.basis, room._result.confidence) == (
+            "Front Porch", "face", 88,
+        )
+        # A weaker sighting elsewhere changes nothing; once the strong one is
+        # gone, it is only a hint, and the den is one of the two rooms left (the
+        # hallway sensor is on, which alone would decide the hallway).
+        store.report(
+            "person.alice",
+            sightings_mod.Sighting("den", "face", 30, False, now, now + 60),
+        )
+        room._refresh()
+        assert (room.native_value, room._result.basis) == ("Front Porch", "face")
+        store._items["person.alice"].pop(0)
+        assert room._refresh() is True
+        assert (room.native_value, room._result.basis) == ("den", "hints")
     finally:
         sensor_mod.ar, sensor_mod.dt_util = saved
 
@@ -816,3 +843,295 @@ def test_new_platform_and_kinds_are_registered():
     assert "event" in const.PLATFORMS
     assert (const.KIND_ENTERED_LEFT, const.KIND_LAST_OCCUPIED, const.KIND_STATUS) == (
         "entered-left", "last-occupied", "status")
+
+
+# ------------------------------------------------------- tracker mistakes
+
+
+def test_tracker_problems_finds_a_tracker_on_two_people_and_an_unlinked_one():
+    guest_mod = _load("guest")
+    persons = {
+        "person.bill": ["device_tracker.bill_phone", "device_tracker.ios_bill"],
+        "person.chase": ["device_tracker.bill_phone", "device_tracker.chase_phone"],
+        "person.empty": None,
+    }
+    trackers = {
+        "device_tracker.bill_phone": False,
+        "device_tracker.chase_phone": False,
+        "device_tracker.tv": False,      # nobody, not flagged: probably a mistake
+        "device_tracker.visitor": True,  # nobody, flagged by the controller: a real guest
+    }
+    duplicates, orphans = guest_mod.tracker_problems(persons, trackers)
+    assert duplicates == {"device_tracker.bill_phone": ["person.bill", "person.chase"]}
+    assert orphans == ["device_tracker.tv"]  # ios_bill is not one of ours
+
+
+def test_tracker_problems_is_empty_for_a_clean_setup():
+    guest_mod = _load("guest")
+    assert guest_mod.tracker_problems(
+        {"person.a": ["device_tracker.a"]}, {"device_tracker.a": False}
+    ) == ({}, [])
+    assert guest_mod.tracker_problems({}, {}) == ({}, [])
+
+
+def _hub_with_trackers(persons, macs):
+    hub = _make_hub(
+        clients={mac: _fake_client(raw) for mac, (_, raw) in macs.items()}
+    )
+    hub.hass = SimpleNamespace(
+        is_running=True,
+        states=_FakeStates(
+            [
+                SimpleNamespace(entity_id=name, attributes={"device_trackers": listed})
+                for name, listed in persons.items()
+            ]
+        ),
+    )
+    hub.trackers = {
+        mac: SimpleNamespace(entity_id=entity) for mac, (entity, _) in macs.items()
+    }
+    return hub
+
+
+def test_hub_warns_once_about_a_tracker_on_two_people_and_again_if_it_returns(caplog):
+    import logging
+
+    persons = {
+        "person.bill": ["device_tracker.bill_phone"],
+        "person.chase": ["device_tracker.bill_phone"],
+    }
+    macs = {"aa:aa": ("device_tracker.bill_phone", {"mac": "aa:aa"})}
+    hub = _hub_with_trackers(persons, macs)
+    with caplog.at_level(logging.WARNING):
+        hub._check_trackers()
+        hub._check_trackers()
+    texts = [r.getMessage() for r in caplog.records]
+    assert len(texts) == 1
+    assert "device_tracker.bill_phone" in texts[0] and "person.bill" in texts[0]
+    assert "person.chase" in texts[0]
+    # Fixed: nothing is logged and the mistake is forgotten ...
+    persons["person.chase"] = []
+    hub.hass.states._states[1].attributes["device_trackers"] = []
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        hub._check_trackers()
+    assert caplog.records == []
+    # ... so it is reported again if it comes back.
+    hub.hass.states._states[1].attributes["device_trackers"] = ["device_tracker.bill_phone"]
+    with caplog.at_level(logging.WARNING):
+        hub._check_trackers()
+    assert len(caplog.records) == 1
+
+
+def test_hub_warns_about_an_enabled_tracker_nobody_uses_unless_the_controller_flags_it(caplog):
+    import logging
+
+    macs = {
+        "aa:aa": ("device_tracker.tv", {"mac": "aa:aa"}),
+        "bb:bb": ("device_tracker.visitor", {"mac": "bb:bb", "is_guest": True}),
+    }
+    hub = _hub_with_trackers({"person.bill": []}, macs)
+    with caplog.at_level(logging.WARNING):
+        hub._check_trackers()
+    texts = [r.getMessage() for r in caplog.records]
+    assert len(texts) == 1
+    assert "device_tracker.tv" in texts[0] and "counts as a guest" in texts[0]
+
+
+def test_person_changes_only_check_trackers_once_home_assistant_is_running(caplog):
+    import logging
+
+    macs = {"aa:aa": ("device_tracker.tv", {"mac": "aa:aa"})}
+    hub = _hub_with_trackers({}, macs)
+    hub.hass.is_running = False
+    hub.hass.states = _FakeStates([])
+    with caplog.at_level(logging.WARNING):
+        hub._refresh_linked()
+    assert caplog.records == []  # still starting: the persons may not be loaded
+    hub.hass.is_running = True
+    with caplog.at_level(logging.WARNING):
+        hub._refresh_linked()
+    assert len(caplog.records) == 1
+
+
+# --------------------------------------------------------- plural guests
+
+
+def test_occupied_names_read_guests_for_more_than_one_guest_device():
+    binary_mod = _load("binary_sensor")
+    occupied = binary_mod.RoomOccupied.__new__(binary_mod.RoomOccupied)
+    occupied._people = ()
+    occupied._guests = ("device_tracker.a", "device_tracker.b")
+    occupied.hass = SimpleNamespace(
+        states=SimpleNamespace(get=lambda e: None, is_state=lambda e, s: False),
+        data={},
+    )
+    occupied._area_name = "Den"
+    assert occupied.extra_state_attributes["names"] == ["Guests"]
+    occupied._people = ("person.alice",)
+    assert occupied.extra_state_attributes["names"] == ["alice", "Guests"]
+    occupied._guests = ("device_tracker.a",)
+    assert occupied.extra_state_attributes["names"] == ["alice", "Guest"]
+
+
+# ------------------------------------------- a room's own occupancy sensor
+
+
+def _occupied_with_sensor(sensor, entity_id="binary_sensor.room_presence_den_occupied"):
+    binary_mod = _load("binary_sensor")
+    rooms_mod = _load("rooms")
+    const = _load("const")
+    occupied = binary_mod.RoomOccupied.__new__(binary_mod.RoomOccupied)
+    occupied._people = ()
+    occupied._guests = ()
+    occupied._area_name = "Den"
+    occupied.entity_id = entity_id
+    block = {"rooms": {"Den": {"occupancy_sensor": sensor}}}
+    on = {sensor: "on", entity_id: "on"}
+    occupied.hass = SimpleNamespace(
+        data={const.DATA_ROOMS: rooms_mod.parse_rooms(block, lambda *a, **k: None)},
+        states=SimpleNamespace(is_state=lambda e, s: on.get(e) == s),
+    )
+    return occupied
+
+
+def test_a_room_whose_occupancy_sensor_is_its_own_occupied_sensor_ignores_it_and_logs_once(caplog):
+    import logging
+
+    own = "binary_sensor.room_presence_den_occupied"
+    occupied = _occupied_with_sensor(own)
+    with caplog.at_level(logging.ERROR):
+        assert occupied._sensor_on() is False
+        assert occupied.is_on is False  # it would otherwise hold itself on
+        assert occupied._sensor_on() is False
+    assert len(caplog.records) == 1
+    assert own in caplog.records[0].getMessage()
+    assert occupied.extra_state_attributes["names"] == "Clear"
+
+
+def test_another_occupancy_sensor_still_works():
+    occupied = _occupied_with_sensor("binary_sensor.den_motion")
+    assert occupied._sensor_on() is True
+    assert occupied.is_on is True
+    assert occupied.extra_state_attributes["names"] == "Unknown"
+
+
+def test_a_room_does_not_follow_its_own_occupied_sensor_as_an_input():
+    own = "binary_sensor.room_presence_den_occupied"
+    occupied = _occupied_with_sensor(own)
+    assert occupied._is_input({"entity_id": own}) is False
+    other = _occupied_with_sensor("binary_sensor.den_motion")
+    assert other._is_input({"entity_id": "binary_sensor.den_motion"}) is True
+
+
+# ------------------------------- the path from a guest tracker to its room
+
+
+def _registry(entries):
+    """A fake entity registry: entity id -> SimpleNamespace(...)."""
+    return SimpleNamespace(
+        async_get=lambda eid: entries.get(eid),
+        entries=entries,
+    )
+
+
+def _patch_room_people(mod, registry, states):
+    class _States:
+        def get(self, entity_id):
+            return states.get(entity_id)
+
+    mod.er = SimpleNamespace(
+        async_get=lambda hass: registry,
+        async_entries_for_device=lambda reg, device_id: [
+            e for e in reg.entries.values() if e.device_id == device_id
+        ],
+    )
+    return SimpleNamespace(states=_States())
+
+
+def _entry(entity_id, domain, platform, unique_id, device_id):
+    return SimpleNamespace(
+        entity_id=entity_id, domain=domain, platform=platform,
+        unique_id=unique_id, device_id=device_id,
+    )
+
+
+def test_tracker_room_state_follows_the_tracker_to_its_device_and_room_sensor():
+    mod = _load("room_people")
+    saved = mod.er
+    try:
+        entries = {
+            "device_tracker.tv": _entry("device_tracker.tv", "device_tracker", "unifi_room_presence", "aa:aa", "dev1"),
+            "sensor.tv_room": _entry("sensor.tv_room", "sensor", "unifi_room_presence", "aa:aa-room", "dev1"),
+            "sensor.tv_distance": _entry("sensor.tv_distance", "sensor", "unifi_room_presence", "aa:aa-distance", "dev1"),
+            "device_tracker.other": _entry("device_tracker.other", "device_tracker", "other_platform", "x", "dev2"),
+            "device_tracker.nodev": _entry("device_tracker.nodev", "device_tracker", "unifi_room_presence", "bb:bb", None),
+        }
+        state = SimpleNamespace(state="Den", attributes={"confidence": 80})
+        hass = _patch_room_people(mod, _registry(entries), {"sensor.tv_room": state})
+        assert mod._tracker_room_state(hass, "device_tracker.tv") is state
+        # Not ours, not registered, or without a device: nothing.
+        assert mod._tracker_room_state(hass, "device_tracker.other") is None
+        assert mod._tracker_room_state(hass, "device_tracker.unknown") is None
+        assert mod._tracker_room_state(hass, "device_tracker.nodev") is None
+        # A Room sensor that is unknown or unavailable, or has no state yet, is skipped.
+        for bad in ("unknown", "unavailable"):
+            hass = _patch_room_people(
+                mod, _registry(entries), {"sensor.tv_room": SimpleNamespace(state=bad, attributes={})}
+            )
+            assert mod._tracker_room_state(hass, "device_tracker.tv") is None
+        hass = _patch_room_people(mod, _registry(entries), {})
+        assert mod._tracker_room_state(hass, "device_tracker.tv") is None
+    finally:
+        mod.er = saved
+
+
+def test_guest_rooms_lists_connected_guests_that_have_a_room():
+    mod = _load("room_people")
+    saved = mod.er
+    try:
+        entries = {}
+        states = {}
+        trackers = {}
+
+        def add(name, connected, guest, room):
+            tid = f"device_tracker.{name}"
+            entries[tid] = _entry(tid, "device_tracker", "unifi_room_presence", name, f"dev_{name}")
+            sid = f"sensor.{name}_room"
+            entries[sid] = _entry(sid, "sensor", "unifi_room_presence", f"{name}-room", f"dev_{name}")
+            if room is not None:
+                states[sid] = SimpleNamespace(state=room, attributes={})
+            trackers[name] = SimpleNamespace(entity_id=tid, is_connected=connected, is_guest=guest)
+
+        add("pad", True, True, "Den")            # a guest in the den
+        add("tv", True, True, "Kitchen")
+        add("away", False, True, "Den")          # not connected
+        add("phone", True, False, "Den")         # a person's phone, not a guest
+        add("lost", True, True, None)            # a guest with no room yet
+        hass = _patch_room_people(mod, _registry(entries), states)
+        hub = SimpleNamespace(trackers=trackers)
+        assert sorted(mod.guest_rooms(hass, hub)) == [
+            ("device_tracker.pad", "Den"),
+            ("device_tracker.tv", "Kitchen"),
+        ]
+        assert mod.guest_rooms(hass, SimpleNamespace(trackers={})) == []
+    finally:
+        mod.er = saved
+
+
+# ------------------------------------------------- 2026.12 device info
+
+
+def test_a_tracker_carries_its_device_info_and_the_info_is_built_in_one_go():
+    tracker_mod = _load("device_tracker")
+    mac = "aa:bb:cc:dd:ee:ff"
+    hub = _make_hub(clients={mac: _fake_client({"mac": mac, "name": "Alice - iPhone"})})
+    tracker = tracker_mod.ClientTracker(hub, mac)
+    info = tracker._attr_device_info
+    assert info["name"] == "Alice - iPhone"
+    assert info["via_device"] == ("unifi_room_presence", "ctrl")
+    (connection,) = info["connections"]
+    assert connection[1] == mac
+    # A client the controller does not know has no name.
+    bare = tracker_mod.ClientTracker(_make_hub(), mac)._attr_device_info
+    assert "name" not in bare

@@ -181,7 +181,8 @@ class RoomEntity:
         entity_id: str = event_data["entity_id"]
         if entity_id.startswith("person."):
             return True
-        if entity_id == self._occupancy_sensor():
+        # Not this room's own Occupied sensor: that would loop (see RoomOccupied).
+        if entity_id == self._occupancy_sensor() and entity_id != getattr(self, "entity_id", None):
             return True
         if not entity_id.startswith("sensor."):
             return False

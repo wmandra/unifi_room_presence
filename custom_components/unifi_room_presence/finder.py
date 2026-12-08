@@ -8,7 +8,7 @@ leaves exactly one room decides, and the step it was decided in is the basis:
 
   3  must_be_on, then gates       sensor, gate, pruned, single
   4  single occupancy             pruned, claim
-  5  fallbacks (empty pool only)  fallback
+  5  sighting hints, fallbacks    hints, fallback
   6  special purpose              context
   7  loiter (empty pool only)     loiter, no_match
   8  habits                       habit
@@ -75,6 +75,8 @@ class Context:
     current_room: str | None = None      # this sensor's last room
     current_age: float | None = None     # seconds since it changed
     tracker_age: float | None = None     # seconds since the tracker updated
+    # Rooms of the person's sightings, best first (the hint step, 5).
+    hint_rooms: Sequence[str] = ()
 
 
 def _result(
@@ -231,11 +233,25 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
             if _key(pool[0]) not in avoid:
                 return done(pool[0], "claim")
 
-    # 5. Fallbacks, only for an empty pool
+    # 5. Sightings used as hints. With several rooms left, the rooms of the
+    # person's sightings narrow the pool, if any of them is in it.
+    if len(pool) > 1 and ctx.hint_rooms:
+        order = {_key(h): i for i, h in enumerate(ctx.hint_rooms)}
+        narrowed = sorted((r for r in pool if _key(r) in order), key=lambda r: order[_key(r)])
+        if narrowed:
+            pool = narrowed
+            if len(pool) == 1:
+                return done(pool[0], "hints")
+
+    # 5. Fallbacks, only for an empty pool: the rooms of the person's
+    # sightings first, then those of the access point.
     if not pool:
-        for r in config.fallbacks:
-            if (not must_be_on(r) or ctx.sensor_on(r)) and _key(r) not in blocked and (
-                not stuck or _key(r) in stuck
+        for r in (*ctx.hint_rooms, *config.fallbacks):
+            if (
+                (not must_be_on(r) or ctx.sensor_on(r))
+                and _key(r) not in blocked
+                and (not stuck or _key(r) in stuck)
+                and _key(r) not in {_key(p) for p in pool}
             ):
                 pool.append(r)
         if len(pool) == 1:

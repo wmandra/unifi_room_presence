@@ -212,7 +212,8 @@ class ClientRoom(_ClientLookup, SensorEntity):
         self._result = RoomResult()
         self._person: str | None = None
         self._config: PersonConfig | None = None
-        self._sighting: str | None = None
+        self._sighting: Any = None
+        self._hints: tuple[str, ...] = ()
         self._room_since: float | None = None
 
     @property
@@ -309,10 +310,12 @@ class ClientRoom(_ClientLookup, SensorEntity):
         person = self.hub.person_for(tracker_id)
         people = self.hass.data.get(DATA_PEOPLE, {})
         config = people.get(person) if person else None
-        sighting = None
+        now = time.time()
+        sighting, hints = None, ()
         if person:
-            found = self.hass.data[DATA_SIGHTINGS].active(person, time.time())
-            sighting = found.room if found else None
+            store = self.hass.data[DATA_SIGHTINGS]
+            sighting = store.best(person, now)
+            hints = tuple(store.hint_rooms(person, now))
         rules = self.hass.data.get(DATA_RADIO) or {}
         radio_rule = None
         if rules:
@@ -327,7 +330,6 @@ class ClientRoom(_ClientLookup, SensorEntity):
                     room_must_be_on=self._room_must_be_on,
                 )
 
-        now = time.time()
         settings = self.hass.data.get(DATA_SETTINGS) or Settings()
         context = Context(
             rooms=self._rooms(),
@@ -347,6 +349,7 @@ class ClientRoom(_ClientLookup, SensorEntity):
             tracker_age=(
                 now - state.last_updated.timestamp() if state is not None else None
             ),
+            hint_rooms=hints,
         )
 
         def placer(ap_area: str | None, signal: float | None) -> RoomResult | None:
@@ -356,20 +359,21 @@ class ClientRoom(_ClientLookup, SensorEntity):
             state.state if state else None,
             state.attributes if state else {},
             self._find_ap,
-            sighting_room=sighting,
+            sighting=sighting,
             radio_rule=radio_rule,
             placer=placer,
         )
-        changed = (result, person, config, sighting) != (
+        changed = (result, person, config, sighting, hints) != (
             self._result,
             self._person,
             self._config,
             self._sighting,
+            self._hints,
         )
         if result.room != self._result.room:
             self._room_since = now
         self._result, self._person, self._config = result, person, config
-        self._sighting = sighting
+        self._sighting, self._hints = sighting, hints
         return changed
 
     @callback

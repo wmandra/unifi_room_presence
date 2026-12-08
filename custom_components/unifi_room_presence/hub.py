@@ -130,6 +130,8 @@ class Hub:
         self._task: asyncio.Task | None = None
         self._unsubs: list[Callable[[], None]] = []
         self._person_listener: Any = None
+        # Tracker mistakes already reported, so each is logged once.
+        self._tracker_warned: set[str] = set()
 
     # ------------------------------------------------------------------ names
 
@@ -360,6 +362,39 @@ class Hub:
         if linked != self.linked:
             self.linked = linked
             async_dispatcher_send(self.hass, self.signal_guests)
+        if self.hass.is_running:
+            self._check_trackers()
+
+    @callback
+    def _check_trackers(self) -> None:
+        """Warn once about a tracker on two people, or on nobody and no guest."""
+        persons = {
+            state.entity_id: state.attributes.get("device_trackers") or []
+            for state in self.hass.states.async_all("person")
+        }
+        trackers = {
+            tracker.entity_id: guest.flagged_guest(self.client_raw(mac))
+            for mac, tracker in self.trackers.items()
+            if tracker.entity_id
+        }
+        duplicates, orphans = guest.tracker_problems(persons, trackers)
+        current: dict[str, str] = {}
+        for tracker, people in duplicates.items():
+            current[f"duplicate {tracker}"] = (
+                f"{tracker} is listed on more than one person ({', '.join(people)}); "
+                "a tracker should belong to one person"
+            )
+        for tracker in orphans:
+            current[f"orphan {tracker}"] = (
+                f"{tracker} is enabled but no person lists it and the controller does "
+                "not flag it as a guest, so it counts as a guest device; add it to a "
+                "person or disable it"
+            )
+        for key, message in current.items():
+            if key not in self._tracker_warned:
+                _LOGGER.warning(message)
+        # A mistake that was fixed is forgotten, so it is reported again if it returns.
+        self._tracker_warned = set(current)
 
     def person_for(self, tracker_entity_id: str | None) -> str | None:
         """Return the person entity that lists the tracker, if any."""
@@ -399,6 +434,7 @@ class Hub:
     async def _async_expire_after_start(self, hass: HomeAssistant) -> None:
         """Run the first guest expiry check once Home Assistant has started."""
         await self._async_expire_guests(None)
+        self._check_trackers()
 
     async def _async_expire_guests(self, now: datetime | None) -> None:
         """Remove guest trackers that have not been seen for a while."""
