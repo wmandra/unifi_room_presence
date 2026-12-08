@@ -9,5 +9,5 @@
   "issue_tracker": "https://github.com/wmandra/unifi_room_presence/issues",
   "loggers": ["aiounifi"],
   "requirements": ["aiounifi==96"],
-  "version": "0.2.5"
+  "version": "0.2.7"
 }
