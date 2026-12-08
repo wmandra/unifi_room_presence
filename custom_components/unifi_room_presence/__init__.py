@@ -190,10 +190,9 @@ def _load_config(hass: HomeAssistant, block: dict | None) -> None:
 
     for source in sightings.sources.values():
         for name in source.rooms:
-            if areas.async_get_area_by_name(name) is None:
+            if rooms.get(name) is None:
                 _LOGGER.warning(
-                    "sightings %s: there is no area named %r, so a call for it "
-                    "is refused",
+                    "sightings %s: %r is not in rooms, so a call for it is refused",
                     source.name,
                     name,
                 )
@@ -235,18 +234,22 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def _report_sighting(call: ServiceCall) -> None:
         person = call.data["person"]
-        if hass.states.get(person) is None:
-            raise ServiceValidationError(f"There is no person {person}")
-        area = ar.async_get(hass).async_get_area_by_name(call.data["room"].strip())
-        if area is None:
+        if person.lower() not in hass.data[DATA_PEOPLE]:
             raise ServiceValidationError(
-                f"There is no room (area) named {call.data['room']!r}"
+                f"{person} is not in the people section of the "
+                f"{DOMAIN} configuration"
+            )
+        room = hass.data[DATA_ROOMS].get(call.data["room"])
+        if room is None:
+            raise ServiceValidationError(
+                f"{call.data['room']!r} is not in the rooms section of the "
+                f"{DOMAIN} configuration"
             )
         try:
             sighting = accept(
                 hass.data[DATA_SIGHTING_CONFIG],
                 basis=call.data.get("basis"),
-                room=area.name,
+                room=room.name,
                 confidence=call.data.get("confidence"),
                 hold=call.data.get("hold"),
                 now=time.time(),

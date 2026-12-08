@@ -119,11 +119,11 @@
       "fields": {
         "person": {
           "name": "Person",
-          "description": "The person that was seen."
+          "description": "The person that was seen, as listed under people in the configuration."
         },
         "room": {
           "name": "Room",
-          "description": "The room (area) they were seen in."
+          "description": "The room they were seen in, as listed under rooms in the configuration."
         },
         "basis": {
           "name": "Basis",

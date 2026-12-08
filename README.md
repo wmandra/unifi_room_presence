@@ -183,7 +183,7 @@ data:
   hold: 60             # optional, seconds
 ```
 
-`person` and `room` are required. `person` must be an existing person and `room` the name of an area, or the action fails. A confidence of 0 or below is silently ignored; above 99 it counts as 99. Without a `confidence` it is 99, without a `basis` it is `sighting`, and without a `hold` the hold of the basis applies (60 seconds by default). The `basis` is what the *Room* sensor reports, so any name works (a camera, a lock, a tag) without configuring anything: an unconfigured basis is a sighting with a threshold of 50 that holds for 60 seconds in any room. `manual` is built in and always has confidence 100, so it beats every other sighting; use it to place someone by hand.
+`person` and `room` are required. `person` must be listed under `people` and `room` under `rooms` in the `unifi_room_presence` configuration (an empty entry is enough), or the action fails. A confidence of 0 or below is silently ignored; above 99 it counts as 99. Without a `confidence` it is 99, without a `basis` it is `sighting`, and without a `hold` the hold of the basis applies (60 seconds by default). The `basis` is what the *Room* sensor reports, so any name works (a camera, a lock, a tag) without configuring anything: an unconfigured basis is a sighting with a threshold of 50 that holds for 60 seconds in any room. `manual` is built in and always has confidence 100, so it beats every other sighting; use it to place someone by hand.
 
 Every accepted call is kept in memory, per person, until its hold runs out. The room finder then uses them like this:
 
