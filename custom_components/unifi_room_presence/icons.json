@@ -19,7 +19,12 @@
         "default": "mdi:signal-distance-variant"
       },
       "people": {
-        "default": "mdi:account-multiple"
+        "default": "mdi:account-multiple",
+        "range": {
+          "0": "mdi:account-outline",
+          "1": "mdi:account",
+          "2": "mdi:account-multiple"
+        }
       }
     },
     "number": {

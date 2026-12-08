@@ -469,3 +469,15 @@ def test_client_room_sensor_runs_the_finder_end_to_end():
         assert room._refresh() is False  # nothing changed
     finally:
         sensor_mod.ar, sensor_mod.dt_util = saved
+
+
+def test_people_icon_follows_the_count():
+    import json
+
+    path = Path(__file__).resolve().parent.parent / "custom_components" / "unifi_room_presence" / "icons.json"
+    icons = json.loads(path.read_text())
+    people = icons["entity"]["sensor"]["people"]
+    assert people["default"] == "mdi:account-multiple"
+    assert people["range"] == {
+        "0": "mdi:account-outline", "1": "mdi:account", "2": "mdi:account-multiple",
+    }

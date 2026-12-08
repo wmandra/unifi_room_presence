@@ -160,7 +160,7 @@ The confidence is reduced by 25 without a signal, 10 within 3 dB of a band edge 
 
 ### People in a room
 
-Each room in `rooms:` whose name is an Area gets a device in that area with a *People* sensor. Its state is the number of people in the room, the attribute `people` lists their person entities, `names` their friendly names in the same order, and the attribute `occupancy_sensor` is the room's `occupancy_sensor` from the configuration (empty when it has none). A person is in the room that the *Room* sensor of their most confident tracker reports (the most recently updated one if equal), for every person that has one of this integration's trackers. Room names are compared without regard to case. A room that is only a sensor, such as stairs, gets no device.
+Each room in `rooms:` whose name is an Area gets a device in that area with a *People* sensor. Its state is the number of people in the room, the attribute `people` lists their person entities, `names` their friendly names in the same order, and the attribute `occupancy_sensor` is the room's `occupancy_sensor` from the configuration (empty when it has none). A person is in the room that the *Room* sensor of their most confident tracker reports (the most recently updated one if equal), for every person that has one of this integration's trackers. The icon follows the count: an outline for nobody, one person for one, and several people for two or more. Room names are compared without regard to case. A room that is only a sensor, such as stairs, gets no device.
 
 ### AP distance
 
