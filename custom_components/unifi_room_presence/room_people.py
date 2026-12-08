@@ -28,35 +28,62 @@ def room_unique_id(area_id: str, kind: str) -> str:
     return f"room-{area_id}-{kind}"
 
 
+def _tracker_room_state(hass: HomeAssistant, tracker_id: str) -> Any:
+    """Return the state of the Room sensor of one of this integration's trackers."""
+    registry = er.async_get(hass)
+    tracker = registry.async_get(tracker_id)
+    if tracker is None or tracker.platform != DOMAIN or not tracker.device_id:
+        return None
+    for reg in er.async_entries_for_device(registry, tracker.device_id):
+        if not (
+            reg.domain == "sensor"
+            and reg.platform == DOMAIN
+            and reg.unique_id.endswith(f"-{KIND_ROOM}")
+        ):
+            continue
+        state = hass.states.get(reg.entity_id)
+        if state is None or state.state in ("unknown", "unavailable"):
+            continue
+        return state
+    return None
+
+
 def person_observations(hass: HomeAssistant) -> list[Observation]:
     """Return the Room sensor reading of every tracker of this integration, per person."""
-    registry = er.async_get(hass)
     found: list[Observation] = []
     for person in hass.states.async_all("person"):
         for tracker_id in person.attributes.get("device_trackers") or []:
-            tracker = registry.async_get(tracker_id)
-            if tracker is None or tracker.platform != DOMAIN or not tracker.device_id:
+            state = _tracker_room_state(hass, tracker_id)
+            if state is None:
                 continue
-            for reg in er.async_entries_for_device(registry, tracker.device_id):
-                if not (
-                    reg.domain == "sensor"
-                    and reg.platform == DOMAIN
-                    and reg.unique_id.endswith(f"-{KIND_ROOM}")
-                ):
-                    continue
-                state = hass.states.get(reg.entity_id)
-                if state is None or state.state in ("unknown", "unavailable"):
-                    continue
-                found.append(
-                    Observation(
-                        person.entity_id,
-                        state.state,
-                        int(state.attributes.get("confidence") or 0),
-                        state.last_updated.timestamp(),
-                        tracker_id,
-                    )
+            found.append(
+                Observation(
+                    person.entity_id,
+                    state.state,
+                    int(state.attributes.get("confidence") or 0),
+                    state.last_updated.timestamp(),
+                    tracker_id,
                 )
+            )
     return found
+
+
+def guest_rooms(hass: HomeAssistant, hub: Hub) -> list[tuple[str, str]]:
+    """Return (name, room) for every connected guest device that has a room."""
+    found: list[tuple[str, str]] = []
+    for tracker in hub.trackers.values():
+        if not (tracker.is_connected and tracker.is_guest):
+            continue
+        state = _tracker_room_state(hass, tracker.entity_id)
+        if state is not None:
+            found.append((tracker.display_name, state.state))
+    return found
+
+
+def guests_in(room: str, placed: list[tuple[str, str]]) -> tuple[str, ...]:
+    """Return the names of the guest devices in a room, ignoring case."""
+    wanted = room.strip().casefold()
+    return tuple(sorted(n for n, r in placed if r.strip().casefold() == wanted))
 
 
 class RoomEntity:
@@ -87,6 +114,7 @@ class RoomEntity:
             suggested_area=area.name,
         )
         self._people: tuple[str, ...] = ()
+        self._guests: tuple[str, ...] = ()
 
     @property
     def available(self) -> bool:
@@ -100,10 +128,14 @@ class RoomEntity:
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the person entities and their names, and the occupancy sensor."""
+        """Return the person entities, their names (plus Guest), the guest devices and the occupancy sensor."""
+        names = [self._name(person) for person in self._people]
+        if self._guests:
+            names.append("Guest")
         return {
             "people": list(self._people),
-            "names": [self._name(person) for person in self._people],
+            "names": names,
+            "guests": list(self._guests),
             "occupancy_sensor": self._occupancy_sensor(),
         }
 
@@ -122,6 +154,7 @@ class RoomEntity:
         if area is not None:
             self._area_name = area.name
         self._people = occupants(self._area_name, self._observations())
+        self._guests = guests_in(self._area_name, guest_rooms(self.hass, self.hub))
 
     @callback
     def _on_change(self, *_: Any) -> None:
@@ -157,6 +190,10 @@ class RoomEntity:
         self.async_on_remove(  # type: ignore[attr-defined]
             async_dispatcher_connect(self.hass, self.hub.signal_config, self._on_change)  # type: ignore[attr-defined]
         )
+        for signal in (self.hub.signal_summary, self.hub.signal_guests):
+            self.async_on_remove(  # type: ignore[attr-defined]
+                async_dispatcher_connect(self.hass, signal, self._on_change)  # type: ignore[attr-defined]
+            )
         self._refresh()
 
 

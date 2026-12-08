@@ -320,9 +320,15 @@ def test_room_people_sensor_starts_empty_on_a_device_of_its_own():
     }.get(eid))
     people.hass = SimpleNamespace(data={sensor_mod.DATA_ROOMS: rooms_mod.parse_rooms(block)}, states=states)
     assert people.extra_state_attributes == {
-        "people": [], "names": [], "occupancy_sensor": "binary_sensor.kitchen"}
+        "people": [], "names": [], "guests": [], "occupancy_sensor": "binary_sensor.kitchen"}
     people._people = ("person.alice", "person.bob")
     assert people.extra_state_attributes["names"] == ["Alice A", "bob"]
+    people._guests = ("iPhone",)
+    attrs = people.extra_state_attributes
+    assert attrs["names"] == ["Alice A", "bob", "Guest"]
+    assert attrs["people"] == ["person.alice", "person.bob"] and attrs["guests"] == ["iPhone"]
+    assert people.native_value == 2
+    people._guests = ()
     people._people = ()
     people.hass = SimpleNamespace(data={}, states=states)
     assert people.extra_state_attributes["occupancy_sensor"] is None
@@ -371,6 +377,19 @@ def test_room_occupied_is_on_for_people_or_the_occupancy_sensor():
     occupied._people = ()
     occupied.hass = hass(on, data={})
     assert occupied.is_on is False
+    occupied.hass = hass({})
+    occupied._guests = ("iPhone",)
+    assert occupied.is_on is True
+    assert occupied.extra_state_attributes["names"] == ["Guest"]
+    assert occupied.extra_state_attributes["guests"] == ["iPhone"]
+    assert occupied.extra_state_attributes["people"] == []
+
+
+def test_guests_in_matches_the_room_without_regard_to_case():
+    mod = _load("room_people")
+    placed = [("TV", "kitchen"), ("iPhone", " Kitchen "), ("Pad", "Den")]
+    assert mod.guests_in("Kitchen", placed) == ("TV", "iPhone")
+    assert mod.guests_in("Attic", placed) == ()
 
 
 def test_occupied_sensor_is_a_room_occupancy_binary_sensor_with_icons():

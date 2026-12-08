@@ -127,8 +127,8 @@ class RoomOccupied(RoomEntity, BinarySensorEntity):
 
     @property
     def is_on(self) -> bool:
-        """Return True when anyone is in the room or its occupancy sensor is on."""
-        return bool(self._people) or self._sensor_on()
+        """Return True when a person or a guest device is in the room, or its occupancy sensor is on."""
+        return bool(self._people) or bool(self._guests) or self._sensor_on()
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -137,6 +137,6 @@ class RoomOccupied(RoomEntity, BinarySensorEntity):
         Unknown means the room's occupancy sensor is on and nobody is placed there.
         """
         attrs = super().extra_state_attributes
-        if not self._people:
+        if not self._people and not self._guests:
             attrs["names"] = "Unknown" if self._sensor_on() else "Clear"
         return attrs
