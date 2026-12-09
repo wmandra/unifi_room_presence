@@ -65,6 +65,12 @@ access_points:
   hall4: {signal_bands: [{rooms: [master bedroom, guest bedroom]}]}
   hall5: {signal_bands: [{rooms: [den]}], fallbacks: [loft]}
   hall6: {signal_bands: [{rooms: [en suite, den]}], fallbacks: [master bedroom]}
+  hall9:
+    signal_bands:
+      - {min: -50, rooms: [hallway]}
+      - {min: -70, rooms: [kitchen]}
+      - {rooms: []}
+    fallbacks: [den]
   hall7: {signal_bands: [{rooms: [en suite]}]}
   hall8: {signal_bands: [{rooms: [bathroom]}], fallbacks: [en suite]}
   zed: {signal_bands: [{rooms: [den, master bedroom]}]}
@@ -77,7 +83,7 @@ access_points:
     signal_bands: [{rooms: [dining room]}]
   hall3: {signal_bands: [{rooms: [kitchen, dining room, den]}]}
 """)
-AREAS = {"hallway", "kitchen", "hall2", "hall4", "hall5", "hall6", "hall7", "hall8", "zed", "wc", "closet", "attic", "dining", "hall3"}
+AREAS = {"hallway", "kitchen", "hall2", "hall4", "hall5", "hall6", "hall7", "hall8", "hall9", "zed", "wc", "closet", "attic", "dining", "hall3"}
 
 
 def canonical(name):
@@ -296,6 +302,17 @@ def test_claiming_the_last_single_room_unless_it_is_avoided():
 def test_fallbacks_fill_an_empty_pool_and_skip_rooms_that_need_a_sensor():
     r = place("closet", -70)  # too weak for the only band
     assert (r.room, r.basis, r.confidence) == ("den", "fallback", 50)
+
+
+def test_an_empty_band_is_unknown_and_does_not_guess():
+    assert place("hall9", -45, on=("hallway",)).room == "hallway"
+    assert place("hall9", -65, on=("kitchen",)).room == "kitchen"
+    # Past the last real band: no room, although there are fallbacks and hints.
+    for kw in ({}, {"hint_rooms": ("den",)}, {"on": ("kitchen",)}):
+        r = place("hall9", -75, **kw)
+        assert (r.room, r.basis, r.confidence, r.candidates) == (None, "no_match", 0, ())
+    # A signal no band reaches (no empty band) still goes on to the fallbacks.
+    assert place("closet", -70).basis == "fallback"
 
 
 def test_sighting_hints_narrow_a_pool_of_several_rooms():

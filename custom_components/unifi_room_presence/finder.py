@@ -114,6 +114,11 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
     has_signal = signal is not None
     sig = signal if signal is not None else 0.0
     match = match_band(config, sig)
+    if match is not None and not match.rooms:
+        # An empty band (rooms: []): nothing is possible at this signal, so no
+        # room and no guessing; unlike a signal no band reaches, which goes on
+        # to the fallbacks, hints and the later steps.
+        return RoomResult(None, basis="no_match", confidence=0, candidates=())
     cands = list(match.rooms) if match else []
     edge = bool(match and match.edge)
     rooms, settings = ctx.rooms, ctx.settings

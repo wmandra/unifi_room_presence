@@ -149,6 +149,7 @@ unifi_room_presence:
 ```
 
 - Bands are checked strongest to weakest; the first whose `min` (dBm) the signal reaches is used. An entry without `min` catches everything weaker.
+- A band with `rooms: []` is an empty band: no room is possible at those signals, so the answer is unknown (`no_match`, confidence 0) and nothing else is guessed. For example `- {min: -70, rooms: [kitchen]}` followed by `- {rooms: []}` makes everything weaker than -70 dBm unknown. It is different from a signal that no band reaches: that goes on to the fallbacks and the later steps. `rooms` must be written as an empty list; a missing or blank `rooms` is ignored with a warning.
 - Room order is kept, and room names are free text. A missing signal counts as the strongest band.
 - `fallbacks` are added back when nothing else is left (step 5 below).
 

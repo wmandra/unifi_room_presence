@@ -85,6 +85,25 @@ def test_no_catch_all_means_no_match_when_too_weak():
     assert _rooms("hallway", -70, block) == ()
 
 
+def test_an_explicit_empty_list_is_an_empty_band():
+    messages = []
+    parsed = ap.parse_access_points(
+        {"access_points": {"hallway": {"signal_bands": [
+            {"min": -50, "rooms": ["a"]},
+            {"min": -70, "rooms": ["b"]},
+            {"rooms": []},
+            {"min": -90, "rooms": None},
+        ]}}},
+        messages.append,
+    )
+    assert parsed["hallway"].bands == (
+        ap.Band(-50.0, ("a",)), ap.Band(-70.0, ("b",)), ap.Band(None, ()),
+    )
+    assert len(messages) == 1 and "no rooms" in messages[0]  # only the blank one
+    assert _rooms("hallway", -75, {"access_points": {"hallway": {"signal_bands": [
+        {"min": -50, "rooms": ["a"]}, {"rooms": []}]}}}) == ()
+
+
 def test_bad_entries_warn_and_are_skipped():
     messages = []
     parsed = ap.parse_access_points(

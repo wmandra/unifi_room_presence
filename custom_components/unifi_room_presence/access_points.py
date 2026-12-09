@@ -33,7 +33,10 @@ CONF_ROOMS = "rooms"
 
 @dataclass(frozen=True)
 class Band:
-    """One band: rooms allowed while the signal is at least ``min``."""
+    """One band: rooms allowed while the signal is at least ``min``.
+
+    No rooms (``rooms: []``) is an empty band: the answer is unknown.
+    """
 
     min: float | None
     rooms: tuple[str, ...]
@@ -64,7 +67,10 @@ def _parse_bands(
             say(f"access_points {area}: band {item!r} ignored")
             continue
         rooms = _rooms(item.get(CONF_ROOMS))
-        if not rooms:
+        # An explicit empty list is an empty band: no room at these signals, so
+        # the answer is unknown. A missing or blank ``rooms`` is a mistake.
+        explicit_empty = isinstance(item.get(CONF_ROOMS), (list, tuple)) and not item[CONF_ROOMS]
+        if not rooms and not explicit_empty:
             say(f"access_points {area}: band {item!r} has no rooms, ignored")
             continue
         floor = item.get(CONF_MIN)
