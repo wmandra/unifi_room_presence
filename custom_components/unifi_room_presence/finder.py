@@ -157,15 +157,26 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
 
     cur = _key(ctx.current_room) if ctx.current_room else ""
     pool_keys = {_key(r) for r in pool}
-    if cur in gates and ctx.current_age is not None and cur not in pool_keys:
-        trap_after = min(
-            g.trap_after if g.trap_after is not None else settings.gate_trap_after
-            for g in gates[cur]
+    if cur in gates and ctx.current_age is not None:
+        # Trap release: a person placed in a closed gated room is held there.
+        # The hold ends, for this evaluation, once they have been there for the
+        # shortest trap_after of the room's gates with no gate open, and
+        #  - the evidence no longer includes the room, or
+        #  - it is a room they almost never use (almost_never, and night_avoid
+        #    at night) and the pool has a candidate they do not avoid.
+        # All gates are then skipped, like for a person with no room. Nothing is
+        # stored: the check is made again every time, and the age only restarts
+        # when the room changes.
+        releasable = cur not in pool_keys or (
+            cur in avoid and any(_key(r) not in avoid for r in pool)
         )
-        # Trap release: placed in a closed gated room for a while and the
-        # evidence no longer includes it. All gates are skipped.
-        if ctx.current_age >= trap_after and not any(gate_open(g) for g in gates[cur]):
-            cur = ""
+        if releasable:
+            trap_after = min(
+                g.trap_after if g.trap_after is not None else settings.gate_trap_after
+                for g in gates[cur]
+            )
+            if ctx.current_age >= trap_after and not any(gate_open(g) for g in gates[cur]):
+                cur = ""
     blocked: set[str] = set()
     stuck: set[str] = set()
     for room_key, room_gates in gates.items():

@@ -37,6 +37,8 @@ rooms:
     gated_by: [hallway]
     hints: [{entity: media_player.tv, state: playing}]
   den: {}
+  guest bedroom: {gated_by: [hallway]}
+  loft: {gated_by: [{room: hallway, trap_after: 120}, {room: kitchen, trap_after: 900}]}
   stairs: {occupancy_sensor: binary_sensor.stairs}
   basement: {gated_by: [stairs], loiter: true}
   dining room:
@@ -54,6 +56,8 @@ access_points:
       - {min: -60, rooms: [kitchen]}
       - {rooms: [kitchen, dining room, den]}
   hall2: {signal_bands: [{rooms: [hallway]}]}
+  hall4: {signal_bands: [{rooms: [master bedroom, guest bedroom]}]}
+  hall5: {signal_bands: [{rooms: [den]}], fallbacks: [loft]}
   zed: {signal_bands: [{rooms: [den, master bedroom]}]}
   wc: {signal_bands: [{rooms: [wc1, wc2]}]}
   closet:
@@ -64,7 +68,7 @@ access_points:
     signal_bands: [{rooms: [dining room]}]
   hall3: {signal_bands: [{rooms: [kitchen, dining room, den]}]}
 """)
-AREAS = {"hallway", "kitchen", "hall2", "zed", "wc", "closet", "attic", "dining", "hall3"}
+AREAS = {"hallway", "kitchen", "hall2", "hall4", "hall5", "zed", "wc", "closet", "attic", "dining", "hall3"}
 
 
 def canonical(name):
@@ -147,6 +151,65 @@ def test_trap_release_after_the_configured_time():
     assert held.room == "master bedroom"
     freed = place("hallway", -70, current_room="master bedroom", current_age=700.0)
     assert freed.room == "den" and freed.basis == "order"
+
+
+def test_a_room_the_person_avoids_is_released_after_the_trap_time_when_a_better_one_is_in_the_pool():
+    avoids = PersonConfig(almost_never=("guest bedroom",))
+    kw = dict(current_room="guest bedroom", person_config=avoids)
+    # Both rooms are in the evidence and the gate is closed: held until the timer runs out.
+    held = place("hall4", -50, current_age=100.0, **kw)
+    assert held.room == "guest bedroom"
+    freed = place("hall4", -50, current_age=700.0, **kw)
+    assert (freed.room, freed.basis) == ("master bedroom", "habit")
+    # An open gate never needed releasing, and the habit rules still decide.
+    opened = place("hall4", -50, current_age=700.0, on={"hallway"}, **kw)
+    assert opened.room == "master bedroom"
+
+
+def test_the_shortest_trap_after_of_the_rooms_gates_decides():
+    # The loft has two gates, 120 s and 900 s. Held at 100 s, released at 130 s.
+    held = place("hall5", -50, current_room="loft", current_age=100.0)
+    assert (held.room, held.basis) == ("loft", "fallback")
+    freed = place("hall5", -50, current_room="loft", current_age=130.0)
+    assert (freed.room, freed.basis) == ("den", "single")
+    # A room with the global value is still held at 130 s.
+    other = place("hallway", -70, current_room="master bedroom", current_age=130.0)
+    assert other.room == "master bedroom"
+
+
+def test_an_open_gate_means_no_hold_at_all():
+    # The kitchen gate is open, so the person is not held and nothing is released.
+    kw = dict(current_room="loft", current_age=130.0, on={"kitchen"})
+    r = place("hall5", -50, **kw)
+    assert r.room == "den"
+
+
+def test_night_avoid_releases_only_at_night():
+    cfg = PersonConfig(night_avoid=("guest bedroom",))
+    kw = dict(current_room="guest bedroom", current_age=700.0, person_config=cfg)
+    assert place("hall4", -50, **kw).room == "guest bedroom"
+    freed = place("hall4", -50, night=True, **kw)
+    assert (freed.room, freed.basis) == ("master bedroom", "habit")
+
+
+def test_the_release_is_checked_every_time_and_the_age_is_not_stored():
+    # Same person, same room, same age: only the evidence differs.
+    weak = place("hallway", -70, current_room="master bedroom", current_age=700.0)
+    assert weak.room == "den"  # released: the evidence no longer includes the room
+    strong = place("hallway", -45, current_room="master bedroom", current_age=700.0)
+    assert (strong.room, strong.basis) == ("master bedroom", "pruned")  # held again
+
+
+def test_an_avoided_gated_room_is_kept_when_it_is_the_only_choice_or_the_own_bedroom():
+    # Nothing better in the pool: the avoided room stays.
+    only = PersonConfig(almost_never=("master bedroom",))
+    r = place("zed", -50, current_room="master bedroom", current_age=700.0, person_config=only)
+    assert r.room in ("master bedroom", "den")
+    # The person's own bedroom is not in their almost_never list, so nothing is released.
+    own = PersonConfig(bedroom="guest bedroom", almost_never=("master bedroom",))
+    r = place("hall4", -50, current_room="guest bedroom", current_age=700.0, person_config=own,
+              bedrooms=("guest bedroom", "master bedroom"))
+    assert r.room == "guest bedroom"
 
 
 def test_a_room_that_is_occupied_by_someone_else_is_removed_from_a_single_occupancy_pool():
