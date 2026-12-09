@@ -37,6 +37,12 @@ rooms:
     gated_by: [hallway]
     hints: [{entity: media_player.tv, state: playing}]
   den: {}
+  en suite:
+    occupancy_sensor: binary_sensor.suite
+    must_be_on: true
+    single_occupancy: true
+    gated_by: [master bedroom]
+    ap_priority: {primary: [zed]}
   guest bedroom: {gated_by: [hallway]}
   loft: {gated_by: [{room: hallway, trap_after: 120}, {room: kitchen, trap_after: 900}]}
   stairs: {occupancy_sensor: binary_sensor.stairs}
@@ -58,6 +64,9 @@ access_points:
   hall2: {signal_bands: [{rooms: [hallway]}]}
   hall4: {signal_bands: [{rooms: [master bedroom, guest bedroom]}]}
   hall5: {signal_bands: [{rooms: [den]}], fallbacks: [loft]}
+  hall6: {signal_bands: [{rooms: [en suite, den]}], fallbacks: [master bedroom]}
+  hall7: {signal_bands: [{rooms: [en suite]}]}
+  hall8: {signal_bands: [{rooms: [bathroom]}], fallbacks: [en suite]}
   zed: {signal_bands: [{rooms: [den, master bedroom]}]}
   wc: {signal_bands: [{rooms: [wc1, wc2]}]}
   closet:
@@ -68,7 +77,7 @@ access_points:
     signal_bands: [{rooms: [dining room]}]
   hall3: {signal_bands: [{rooms: [kitchen, dining room, den]}]}
 """)
-AREAS = {"hallway", "kitchen", "hall2", "hall4", "hall5", "zed", "wc", "closet", "attic", "dining", "hall3"}
+AREAS = {"hallway", "kitchen", "hall2", "hall4", "hall5", "hall6", "hall7", "hall8", "zed", "wc", "closet", "attic", "dining", "hall3"}
 
 
 def canonical(name):
@@ -198,6 +207,42 @@ def test_the_release_is_checked_every_time_and_the_age_is_not_stored():
     assert weak.room == "den"  # released: the evidence no longer includes the room
     strong = place("hallway", -45, current_room="master bedroom", current_age=700.0)
     assert (strong.room, strong.basis) == ("master bedroom", "pruned")  # held again
+
+
+SUITE_HOLDER = finder.Occupant("person.other", "zed", -50)  # on the room's primary access point
+
+
+def test_a_gate_hold_never_gives_a_second_person_a_single_occupancy_room():
+    # Held in the en suite by the closed gate (the pool is cut to it), but
+    # someone on its primary access point has it: not a second person.
+    kw = dict(current_room="en suite", current_age=100.0, on={"en suite"})
+    alone = place("hall6", -50, **kw)
+    assert (alone.room, alone.basis) == ("en suite", "gate")
+    held = place("hall6", -50, inside={"en suite": [SUITE_HOLDER]}, **kw)
+    assert (held.room, held.basis) == ("master bedroom", "fallback")
+
+
+def test_a_lone_candidate_is_not_given_to_a_second_person_either():
+    kw = dict(on={"en suite"})
+    alone = place("hall7", -50, **kw)
+    assert (alone.room, alone.basis) == ("en suite", "sensor")
+    held = place("hall7", -50, inside={"en suite": [SUITE_HOLDER]}, **kw)
+    assert (held.room, held.basis) == (None, "no_match")
+
+
+def test_a_fallback_skips_a_single_occupancy_room_someone_else_holds():
+    kw = dict(on={"en suite"})  # the bathroom (the band) needs its sensor: empty pool
+    free = place("hall8", -50, **kw)
+    assert (free.room, free.basis) == ("en suite", "fallback")
+    held = place("hall8", -50, inside={"en suite": [SUITE_HOLDER]}, **kw)
+    assert (held.room, held.basis) == (None, "no_match")
+
+
+def test_the_holder_stays_in_a_single_occupancy_room_with_a_lone_candidate():
+    # The person already inside is not removed by themselves.
+    me = finder.Occupant("person.me", "hall7", -50)
+    r = place("hall7", -50, on={"en suite"}, person="person.me", inside={"en suite": [me]})
+    assert (r.room, r.basis) == ("en suite", "sensor")
 
 
 def test_an_avoided_gated_room_is_kept_when_it_is_the_only_choice_or_the_own_bedroom():

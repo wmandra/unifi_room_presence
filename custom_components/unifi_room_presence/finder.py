@@ -4,7 +4,10 @@ Pure, no Home Assistant imports. This is the room finder of the macro it
 replaces, from the AP and signal zone on (the earlier steps, a sighting, not
 home and the radio rule, are in ``room.py``). A pool of candidate rooms starts
 as the band the signal falls in and is narrowed step by step; a step that
-leaves exactly one room decides, and the step it was decided in is the basis:
+leaves exactly one room decides, and the step it was decided in is the basis.
+The exception is a single occupancy room that someone else holds: it is never
+given to a second person, even when it is the only room left (after the gates,
+as a lone candidate, or as a fallback), and the finder carries on without it:
 
   3  must_be_on, then gates       sensor, gate, pruned, single
   4  single occupancy             pruned, claim
@@ -142,6 +145,46 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
             minimum=settings.min_confidence,
         )
 
+    ap_key = _key(ap_area)
+
+    def held_by_other(room: str) -> bool:
+        """Return True when someone else holds this single occupancy room.
+
+        The person on the access point listed in ``ap_priority`` wins, then the
+        one already inside, then the stronger signal.
+        """
+        cfg = rooms.get(room)
+        if cfg is None or not cfg.single_occupancy:
+            return False
+        primary = {_key(a) for a in cfg.ap_primary}
+        secondary = {_key(a) for a in cfg.ap_secondary}
+
+        def rank(area: str | None) -> int:
+            return 2 if _key(area) in primary else (1 if _key(area) in secondary else 0)
+
+        inside = ctx.inside(room)
+        inside_ids = {o.person for o in inside}
+        mine = rank(ap_area)
+        held = False
+        for other in inside:
+            if other.person == who:
+                continue
+            theirs_rank = rank(other.ap_area)
+            if theirs_rank > mine:
+                held = True
+            elif theirs_rank < mine:
+                pass
+            elif who not in inside_ids:
+                held = True
+            else:
+                other_sig = int(other.signal) if other.signal is not None else 0
+                same_ap = _key(other.ap_area) == ap_key
+                if (same_ap and (other_sig < sig or (other_sig == sig and other.person < who))) or (
+                    not same_ap and other.person < who
+                ):
+                    held = True
+        return held
+
     # 3. must_be_on pruning: removes candidates, never adds
     pool = [r for r in cands if not must_be_on(r) or ctx.sensor_on(r)]
 
@@ -191,6 +234,12 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
                 blocked.add(room_key)
     before = len(pool)
     pool = [r for r in pool if _key(r) not in blocked and (not stuck or _key(r) in stuck)]
+    if len(pool) == 1 and held_by_other(pool[0]):
+        # Not a decision after all: a single occupancy room someone else holds
+        # is never given to a second person, however the pool got down to it
+        # (a closed gate that holds the person in it included). Carry on
+        # without it; an empty pool goes to the fallbacks below.
+        pool = []
     if len(pool) == 1:
         only = pool[0]
         if before > 1:
@@ -203,40 +252,7 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
 
     # 4. Single occupancy: removes rooms someone else holds, never adds
     if pool:
-        kept: list[str] = []
-        ap_key = _key(ap_area)
-        for r in pool:
-            held = False
-            cfg = rooms.get(r)
-            if cfg is not None and cfg.single_occupancy:
-                primary = {_key(a) for a in cfg.ap_primary}
-                secondary = {_key(a) for a in cfg.ap_secondary}
-
-                def rank(area: str | None) -> int:
-                    return 2 if _key(area) in primary else (1 if _key(area) in secondary else 0)
-
-                inside = ctx.inside(r)
-                inside_ids = {o.person for o in inside}
-                mine = rank(ap_area)
-                for other in inside:
-                    if other.person == who:
-                        continue
-                    theirs_rank = rank(other.ap_area)
-                    if theirs_rank > mine:
-                        held = True
-                    elif theirs_rank < mine:
-                        pass
-                    elif who not in inside_ids:
-                        held = True
-                    else:
-                        other_sig = int(other.signal) if other.signal is not None else 0
-                        same_ap = _key(other.ap_area) == ap_key
-                        if (same_ap and (other_sig < sig or (other_sig == sig and other.person < who))) or (
-                            not same_ap and other.person < who
-                        ):
-                            held = True
-            if not held:
-                kept.append(r)
+        kept: list[str] = [r for r in pool if not held_by_other(r)]
         pool = kept
         if len(pool) == 1:
             if not single(pool[0]):
@@ -262,6 +278,7 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
                 (not must_be_on(r) or ctx.sensor_on(r))
                 and _key(r) not in blocked
                 and (not stuck or _key(r) in stuck)
+                and not held_by_other(r)
                 and _key(r) not in {_key(p) for p in pool}
             ):
                 pool.append(r)
