@@ -37,6 +37,7 @@ rooms:
     gated_by: [hallway]
     hints: [{entity: media_player.tv, state: playing}]
   den: {}
+  guest bedroom: {gated_by: [hallway]}
   stairs: {occupancy_sensor: binary_sensor.stairs}
   basement: {gated_by: [stairs], loiter: true}
   dining room:
@@ -54,6 +55,7 @@ access_points:
       - {min: -60, rooms: [kitchen]}
       - {rooms: [kitchen, dining room, den]}
   hall2: {signal_bands: [{rooms: [hallway]}]}
+  hall4: {signal_bands: [{rooms: [master bedroom, guest bedroom]}]}
   zed: {signal_bands: [{rooms: [den, master bedroom]}]}
   wc: {signal_bands: [{rooms: [wc1, wc2]}]}
   closet:
@@ -64,7 +66,7 @@ access_points:
     signal_bands: [{rooms: [dining room]}]
   hall3: {signal_bands: [{rooms: [kitchen, dining room, den]}]}
 """)
-AREAS = {"hallway", "kitchen", "hall2", "zed", "wc", "closet", "attic", "dining", "hall3"}
+AREAS = {"hallway", "kitchen", "hall2", "hall4", "zed", "wc", "closet", "attic", "dining", "hall3"}
 
 
 def canonical(name):
@@ -147,6 +149,31 @@ def test_trap_release_after_the_configured_time():
     assert held.room == "master bedroom"
     freed = place("hallway", -70, current_room="master bedroom", current_age=700.0)
     assert freed.room == "den" and freed.basis == "order"
+
+
+def test_a_room_the_person_avoids_is_released_after_the_trap_time_when_a_better_one_is_in_the_pool():
+    avoids = PersonConfig(almost_never=("guest bedroom",))
+    kw = dict(current_room="guest bedroom", person_config=avoids)
+    # Both rooms are in the evidence and the gate is closed: held until the timer runs out.
+    held = place("hall4", -50, current_age=100.0, **kw)
+    assert held.room == "guest bedroom"
+    freed = place("hall4", -50, current_age=700.0, **kw)
+    assert (freed.room, freed.basis) == ("master bedroom", "habit")
+    # An open gate never needed releasing, and the habit rules still decide.
+    opened = place("hall4", -50, current_age=700.0, on={"hallway"}, **kw)
+    assert opened.room == "master bedroom"
+
+
+def test_an_avoided_gated_room_is_kept_when_it_is_the_only_choice_or_the_own_bedroom():
+    # Nothing better in the pool: the avoided room stays.
+    only = PersonConfig(almost_never=("master bedroom",))
+    r = place("zed", -50, current_room="master bedroom", current_age=700.0, person_config=only)
+    assert r.room in ("master bedroom", "den")
+    # The person's own bedroom is not in their almost_never list, so nothing is released.
+    own = PersonConfig(bedroom="guest bedroom", almost_never=("master bedroom",))
+    r = place("hall4", -50, current_room="guest bedroom", current_age=700.0, person_config=own,
+              bedrooms=("guest bedroom", "master bedroom"))
+    assert r.room == "guest bedroom"
 
 
 def test_a_room_that_is_occupied_by_someone_else_is_removed_from_a_single_occupancy_pool():

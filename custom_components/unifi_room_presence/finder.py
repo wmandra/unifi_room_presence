@@ -166,6 +166,21 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
         # evidence no longer includes it. All gates are skipped.
         if ctx.current_age >= trap_after and not any(gate_open(g) for g in gates[cur]):
             cur = ""
+    elif (
+        cur in gates
+        and ctx.current_age is not None
+        and cur in avoid
+        and any(_key(r) not in avoid for r in pool)
+    ):
+        # Second reason to release: the evidence still includes the room, but it
+        # is one this person almost never uses and the pool has a better choice.
+        # Same timer and same effect as above; the habit rules then pick.
+        trap_after = min(
+            g.trap_after if g.trap_after is not None else settings.gate_trap_after
+            for g in gates[cur]
+        )
+        if ctx.current_age >= trap_after and not any(gate_open(g) for g in gates[cur]):
+            cur = ""
     blocked: set[str] = set()
     stuck: set[str] = set()
     for room_key, room_gates in gates.items():
