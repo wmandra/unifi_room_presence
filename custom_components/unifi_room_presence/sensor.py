@@ -25,6 +25,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from . import staleness
 from .client_entities import async_setup_client_entities, client_device_info
 from .const import (
     DATA_ACCESS_POINTS,
@@ -59,7 +60,7 @@ from .room_people import (
 )
 from .rooms import RoomsConfig
 from .settings import Settings
-from .room import RoomResult, find_room
+from .room import BASIS_STALE, RoomResult, find_room
 from .hub_extras import ApClients, UnknownLocation, async_setup_ap_entities
 from .room_extras import LastOccupied, RoomStatus
 
@@ -331,6 +332,11 @@ class ClientRoom(_ClientLookup, SensorEntity):
                 )
 
         settings = self.hass.data.get(DATA_SETTINGS) or Settings()
+        night = settings.is_night(dt_util.now().time())
+        tracker = self.hub.trackers.get(self.mac)
+        seen = getattr(tracker, "seen", None)
+        stale = staleness.status(seen, now, settings, night) if seen else staleness.OK
+        frozen = bool(seen) and staleness.signal_frozen(seen, now, settings, night)
         context = Context(
             rooms=self._rooms(),
             settings=settings,
@@ -343,16 +349,21 @@ class ClientRoom(_ClientLookup, SensorEntity):
             person=person,
             person_config=config,
             bedrooms=[c.bedroom for c in people.values() if c.bedroom],
-            night=settings.is_night(dt_util.now().time()),
+            night=night,
             current_room=self._result.room,
             current_age=(now - self._room_since) if self._room_since else None,
-            tracker_age=(
-                now - state.last_updated.timestamp() if state is not None else None
-            ),
+            staleness=stale,
             hint_rooms=hints,
         )
 
         def placer(ap_area: str | None, signal: float | None) -> RoomResult | None:
+            if frozen:
+                # Reports keep coming but the signal has not differed for
+                # max_stale_signal seconds: it cannot be trusted. No room, as for
+                # a client that has just connected (the next evaluation has no
+                # current room, so no gate holds anyone). A sighting, a client
+                # that is not home and a radio rule are answered before this.
+                return RoomResult(basis=BASIS_STALE)
             return place(context, ap_area, signal)
 
         result = find_room(

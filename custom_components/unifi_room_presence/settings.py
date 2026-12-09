@@ -6,6 +6,11 @@
         gate_margin: 5
         gate_trap_after: 600
         loiter_hold: 60
+        stale_update_after: 90
+        stale_signal_after: 300
+        stale_ap_after: 0
+        stale_night_factor: 4
+        max_stale_signal: 0
 """
 
 from __future__ import annotations
@@ -23,6 +28,11 @@ CONF_GATE_MARGIN = "gate_margin"
 CONF_GATE_TRAP_AFTER = "gate_trap_after"
 CONF_LOITER_HOLD = "loiter_hold"
 CONF_MIN_CONFIDENCE = "min_confidence"
+CONF_STALE_UPDATE_AFTER = "stale_update_after"
+CONF_STALE_SIGNAL_AFTER = "stale_signal_after"
+CONF_STALE_AP_AFTER = "stale_ap_after"
+CONF_STALE_NIGHT_FACTOR = "stale_night_factor"
+CONF_MAX_STALE_SIGNAL = "max_stale_signal"
 CONF_SCHEMA_VERSION = "schema_version"
 
 # The version of the YAML format this integration reads. Only a breaking
@@ -44,6 +54,12 @@ class Settings:
     gate_trap_after: float = 600.0
     loiter_hold: float = 60.0
     min_confidence: int = 0
+    # Staleness, in seconds; 0 turns a check off (see staleness.py).
+    stale_update_after: float = 90.0
+    stale_signal_after: float = 300.0
+    stale_ap_after: float = 0.0
+    stale_night_factor: float = 4.0
+    max_stale_signal: float = 0.0
 
     def is_night(self, at: time) -> bool:
         """Return True if ``at`` is between the start and end of night."""
@@ -65,6 +81,18 @@ def _seconds(
         say(f"settings: {key} {raw[key]!r} is not a number of seconds, using {default:g}")
         return default
     return value
+
+
+def _factor(
+    raw: Mapping[str, Any], key: str, default: float, say: Callable[[str], None]
+) -> float:
+    if key not in raw:
+        return default
+    value = raw[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 1:
+        say(f"settings: {key} {value!r} is not a number of 1 or more, using {default:g}")
+        return default
+    return float(value)
 
 
 def _percent(
@@ -101,7 +129,9 @@ def parse_settings(
         return Settings()
     for key in set(raw) - {
         CONF_NIGHT, CONF_GATE_MARGIN, CONF_GATE_TRAP_AFTER, CONF_LOITER_HOLD,
-        CONF_MIN_CONFIDENCE, CONF_SCHEMA_VERSION,
+        CONF_MIN_CONFIDENCE, CONF_SCHEMA_VERSION, CONF_STALE_UPDATE_AFTER,
+        CONF_STALE_SIGNAL_AFTER, CONF_STALE_AP_AFTER, CONF_STALE_NIGHT_FACTOR,
+        CONF_MAX_STALE_SIGNAL,
     }:
         say(f"settings: unknown option {key!r} ignored")
     night = raw.get(CONF_NIGHT) or {}
@@ -115,6 +145,11 @@ def parse_settings(
         gate_trap_after=_seconds(raw, CONF_GATE_TRAP_AFTER, 600.0, say),
         loiter_hold=_seconds(raw, CONF_LOITER_HOLD, 60.0, say),
         min_confidence=_percent(raw, CONF_MIN_CONFIDENCE, 0, say),
+        stale_update_after=_seconds(raw, CONF_STALE_UPDATE_AFTER, 90.0, say),
+        stale_signal_after=_seconds(raw, CONF_STALE_SIGNAL_AFTER, 300.0, say),
+        stale_ap_after=_seconds(raw, CONF_STALE_AP_AFTER, 0.0, say),
+        stale_night_factor=_factor(raw, CONF_STALE_NIGHT_FACTOR, 4.0, say),
+        max_stale_signal=_seconds(raw, CONF_MAX_STALE_SIGNAL, 0.0, say),
     )
 
 

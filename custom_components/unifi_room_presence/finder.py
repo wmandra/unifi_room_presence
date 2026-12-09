@@ -38,9 +38,9 @@ BASE_CONFIDENCE = {
 }
 PENALTY_NO_SIGNAL = 25
 PENALTY_EDGE = 10
-PENALTY_STALE = 10
 PENALTY_GATE_BYPASSED = 5
-STALE_AFTER = 900.0
+# By how stale the client's data is (staleness.py); the limits are settings.
+PENALTY_STALE = {"stale update": 20, "stale signal": 10, "stale ap": 5}
 
 
 def _key(name: str | None) -> str:
@@ -77,22 +77,21 @@ class Context:
     night: bool = False
     current_room: str | None = None      # this sensor's last room
     current_age: float | None = None     # seconds since it changed
-    tracker_age: float | None = None     # seconds since the tracker updated
+    staleness: str = "ok"                # staleness.py: ok, stale update, stale signal, stale ap
     # Rooms of the person's sightings, best first (the hint step, 5).
     hint_rooms: Sequence[str] = ()
 
 
 def _result(
     room: str | None, why: str, candidates: Sequence[str], *, has_signal: bool,
-    edge: bool, stale: bool, bypassed: bool, minimum: int = 0,
+    edge: bool, staleness: str, bypassed: bool, minimum: int = 0,
 ) -> RoomResult:
     if why == "no_match":
         return RoomResult(room=None, basis=why, confidence=0, candidates=tuple(candidates))
     penalty = 0 if has_signal else PENALTY_NO_SIGNAL
     if edge and why not in ("sensor", "claim"):
         penalty += PENALTY_EDGE
-    if stale:
-        penalty += PENALTY_STALE
+    penalty += PENALTY_STALE.get(staleness, 0)
     if bypassed:
         penalty += PENALTY_GATE_BYPASSED
     confidence = min(max(BASE_CONFIDENCE.get(why, 50) - penalty, 5), 100)
@@ -117,7 +116,6 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
     match = match_band(config, sig)
     cands = list(match.rooms) if match else []
     edge = bool(match and match.edge)
-    stale = ctx.tracker_age is not None and ctx.tracker_age > STALE_AFTER
     rooms, settings = ctx.rooms, ctx.settings
 
     def must_be_on(name: str) -> bool:
@@ -140,7 +138,7 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
 
     def done(room: str | None, why: str) -> RoomResult:
         return _result(
-            room, why, cands, has_signal=has_signal, edge=edge, stale=stale,
+            room, why, cands, has_signal=has_signal, edge=edge, staleness=ctx.staleness,
             bypassed=_key(room) in bypassed_rooms if room else False,
             minimum=settings.min_confidence,
         )

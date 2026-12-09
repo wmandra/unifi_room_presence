@@ -9,6 +9,8 @@ from typing import Any
 
 # Confidence (percent) of the radio step, from the macro's table.
 CONFIDENCE_RADIO = 90
+# The basis of an unknown room because the signal is too old (max_stale_signal).
+BASIS_STALE = "stale"
 
 
 @dataclass(frozen=True)

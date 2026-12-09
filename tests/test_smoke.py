@@ -218,11 +218,14 @@ def test_tracker_attributes_and_home_state():
     }
     client = _fake_client(raw)
     hub = _make_hub(clients={mac: client})
-    hub.hass = SimpleNamespace(states=_FakeStates([]))
+    hub.hass = SimpleNamespace(states=_FakeStates([]), data={})
 
     tracker = tracker_mod.ClientTracker(hub, mac)
     tracker.entity_id = "device_tracker.alice_phone"
     tracker.hass = hub.hass
+    from datetime import datetime
+
+    tracker_mod.dt_util = SimpleNamespace(now=lambda: datetime(2026, 12, 7, 12, 0))
 
     # Never seen recently: away, static attributes only.
     tracker._recompute()
@@ -230,6 +233,7 @@ def test_tracker_attributes_and_home_state():
     attrs = tracker.extra_state_attributes
     assert attrs["mac"] == mac
     assert "signal" not in attrs
+    assert "staleness" not in attrs
     assert attrs["guest"] is True
 
     # Seen just now: home, full attributes.
@@ -241,6 +245,7 @@ def test_tracker_attributes_and_home_state():
     attrs = tracker.extra_state_attributes
     assert attrs["signal"] == -50
     assert attrs["ap_mac"] == "11:22:33:44:55:66"
+    assert attrs["staleness"] == "ok"
     assert attrs["_is_guest_by_uap"] is False
     assert tracker.ip_address == "10.0.0.5"
 
@@ -548,6 +553,29 @@ def test_client_room_sensor_runs_the_finder_end_to_end():
         assert room._refresh() is True
         assert room.native_value == "hallway" and room._result.basis == "hints"
         assert room._refresh() is False  # nothing changed
+
+        # Stale data lowers the confidence by how stale it is.
+        seen = sensor_mod.staleness.ClientSeen()
+        seen.reset(_time.time())
+        hub.trackers = {mac: SimpleNamespace(seen=seen)}
+        fresh = room._result.confidence
+        seen.signal_changed = _time.time() - 400  # reports keep coming, the signal does not differ
+        room._refresh()
+        assert room._result.confidence == fresh - 10
+        # A signal that has not differed for max_stale_signal seconds is not
+        # trusted at all: no room, basis stale; the next evaluation has no room.
+        seen.signal_changed = _time.time() - 3000
+        room.hass.data[sensor_mod.DATA_SETTINGS] = settings_mod.parse_settings(
+            {"settings": {"max_stale_signal": 1800}}
+        )
+        assert room._refresh() is True
+        assert (room.native_value, room._result.basis, room._result.confidence) == (None, "stale", 0)
+        # A new signal value makes it a normal client again.
+        seen.observe(_time.time(), seen._ap, -60)
+        assert room._refresh() is True
+        assert room.native_value == "hallway"
+        hub.trackers = {}
+        room.hass.data[sensor_mod.DATA_SETTINGS] = settings_mod.parse_settings(block)
 
         # A sighting of the person decides step 0, with its own basis.
         hub.person_for = lambda tracker_id: "person.alice"
@@ -1209,3 +1237,45 @@ def test_unwanted_wlan_device_is_removable_and_others_are_not():
     assert image.wlan_device_removable(hub, device("default-wlan-b"))
     assert image.wlan_device_removable(hub, device("default-wlan-gone"))
     assert not image.wlan_device_removable(hub, device("room-xyz"))
+
+
+def test_the_tracker_tells_how_stale_its_data_is():
+    import time
+    from datetime import datetime
+
+    tracker_mod = _load("device_tracker")
+    mac = "aa:bb:cc:dd:ee:ff"
+    now = time.time()
+    raw = {"mac": mac, "ap_mac": "ap1", "signal": -50, "last_seen": now}
+    hub = _make_hub(clients={mac: _fake_client(raw)})
+    hub.hass = SimpleNamespace(states=_FakeStates([]), data={})
+    tracker = tracker_mod.ClientTracker(hub, mac)
+    tracker.hass = hub.hass
+    tracker_mod.dt_util = SimpleNamespace(now=lambda: datetime(2026, 12, 7, 12, 0))
+    writes = []
+    tracker.async_write_ha_state = lambda: writes.append(1)
+
+    tracker._recompute()  # newly connected: everything starts as new
+    assert tracker.is_connected and tracker.extra_state_attributes["staleness"] == "ok"
+    assert tracker.seen.report == tracker.seen.signal_changed == tracker.seen.ap_changed
+
+    # No report for longer than stale_update_after (90 s).
+    tracker.seen.report = now - 100
+    tracker.seen.signal_changed = tracker.seen.ap_changed = now - 100
+    assert tracker.extra_state_attributes["staleness"] == "stale update"
+    # Reports come, the values do not change: stale signal (after 300 s).
+    tracker.seen.report = now
+    tracker.seen.signal_changed = now - 400
+    assert tracker.extra_state_attributes["staleness"] == "stale signal"
+    # A report with a different signal or AP restarts only that time.
+    tracker.seen.observe_raw(now + 1, {"ap_mac": "ap1", "signal": -61})
+    assert tracker.seen.signal_changed == now + 1 and tracker.seen.ap_changed != now + 1
+    assert tracker.extra_state_attributes["staleness"] == "ok"
+
+    # The state is written again only when the word changes.
+    tracker._staleness = "ok"
+    tracker._check_staleness()
+    assert writes == []
+    tracker.seen.report = now - 100
+    tracker._check_staleness()
+    assert writes == [1]
