@@ -33,6 +33,11 @@ from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
 from .access_points import CONF_ACCESS_POINTS, parse_access_points
+from .client_entities import (
+    async_reenable_stuck_entities,
+    client_device_removable,
+    enabled_tracker_macs,
+)
 from .const import (
     CONF_SITE,
     DATA_ACCESS_POINTS,
@@ -314,6 +319,10 @@ async def async_setup_entry(
     await hub.async_start()
     entry.runtime_data = hub
 
+    # Before the platforms load, so a tracker and its sensors that were left
+    # "disabled by device" are enabled in this setup.
+    async_reenable_stuck_entities(hass, entry)
+
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
 
     hub.start_background()
@@ -339,8 +348,12 @@ async def _async_options_updated(
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: ConfigEntry, device: dr.DeviceEntry
 ) -> bool:
-    """Let the user delete a WLAN device the integration does not want."""
+    """Let the user delete a WLAN the integration does not want or a client without an enabled tracker."""
     from .image import wlan_device_removable  # noqa: PLC0415
 
     hub = getattr(entry, "runtime_data", None)
-    return hub is not None and wlan_device_removable(hub, device)
+    if hub is None:
+        return False
+    return wlan_device_removable(hub, device) or client_device_removable(
+        device, enabled_tracker_macs(hass, entry)
+    )

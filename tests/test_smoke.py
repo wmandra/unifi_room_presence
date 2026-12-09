@@ -1209,3 +1209,58 @@ def test_unwanted_wlan_device_is_removable_and_others_are_not():
     assert image.wlan_device_removable(hub, device("default-wlan-b"))
     assert image.wlan_device_removable(hub, device("default-wlan-gone"))
     assert not image.wlan_device_removable(hub, device("room-xyz"))
+
+
+def _registry_entry(entity_id, disabled_by, device_id):
+    return SimpleNamespace(
+        entity_id=entity_id, disabled_by=disabled_by, device_id=device_id
+    )
+
+
+def test_entities_disabled_by_an_enabled_device_are_found():
+    ce = _load("client_entities")
+    entries = [
+        _registry_entry("sensor.a_room", "device", "dev-on"),
+        _registry_entry("number.a_correction", "device", "dev-on"),
+        _registry_entry("sensor.b_room", "device", "dev-off"),
+        _registry_entry("device_tracker.c", "user", "dev-on"),
+        _registry_entry("sensor.d", None, "dev-on"),
+        _registry_entry("sensor.e", "device", None),
+        _registry_entry("sensor.f", "device", "dev-gone"),
+    ]
+    enabled = {"dev-on"}
+    assert ce.stuck_entity_ids(entries, lambda device_id: device_id in enabled) == [
+        "sensor.a_room",
+        "number.a_correction",
+    ]
+    assert ce.stuck_entity_ids([], lambda device_id: True) == []
+
+
+def test_a_client_device_is_removable_only_without_an_enabled_tracker():
+    ce = _load("client_entities")
+    original = ce.CONNECTION_NETWORK_MAC
+    ce.CONNECTION_NETWORK_MAC = "mac"
+    try:
+
+        def device(connections=(), identifiers=()):
+            return SimpleNamespace(
+                connections=set(connections), identifiers=set(identifiers)
+            )
+
+        laptop = device(connections=[("mac", "aa:bb:cc:dd:ee:01")])
+        assert ce.client_device_removable(laptop, set())
+        assert ce.client_device_removable(laptop, {"aa:bb:cc:dd:ee:02"})
+        assert not ce.client_device_removable(laptop, {"AA:BB:CC:DD:EE:01"})
+        # The integration's own devices are never client devices.
+        ap = device(
+            connections=[("mac", "aa:bb:cc:dd:ee:03")],
+            identifiers=[("unifi_room_presence", "aa:bb:cc:dd:ee:03")],
+        )
+        assert not ce.client_device_removable(ap, set())
+        room = device(identifiers=[("unifi_room_presence", "room-xyz")])
+        assert not ce.client_device_removable(room, set())
+        assert not ce.client_device_removable(device(), set())
+        other = device(connections=[("zigbee", "aa:bb:cc:dd:ee:01")])
+        assert not ce.client_device_removable(other, set())
+    finally:
+        ce.CONNECTION_NETWORK_MAC = original
