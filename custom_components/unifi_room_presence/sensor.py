@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import time
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -60,9 +62,12 @@ from .room_people import (
 )
 from .rooms import RoomsConfig
 from .settings import Settings
+from .sightings import BASIS_MANUAL, manual_sighting_line
 from .room import BASIS_STALE, RoomResult, find_room
 from .hub_extras import ApClients, UnknownLocation, async_setup_ap_entities
 from .room_extras import LastOccupied, RoomStatus
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
@@ -374,6 +379,41 @@ class ClientRoom(_ClientLookup, SensorEntity):
             radio_rule=radio_rule,
             placer=placer,
         )
+        if (
+            settings.log_manual_sightings
+            and person
+            and sighting is not None
+            and sighting.basis == BASIS_MANUAL
+            and (self._sighting is None or sighting.set_at != self._sighting.set_at)
+        ):
+            # A new manual sighting: the person really is there. Log what the
+            # finder says without it, to tune the signal bands.
+            # The sighting is also kept as a hint, so leave its room out.
+            alone = replace(
+                context,
+                hint_rooms=tuple(
+                    h for h in hints if str(h).lower() != sighting.room.lower()
+                ),
+            )
+            own = find_room(
+                state.state if state else None,
+                state.attributes if state else {},
+                self._find_ap,
+                radio_rule=radio_rule,
+                placer=lambda ap_area, signal: (
+                    RoomResult(basis=BASIS_STALE) if frozen else place(alone, ap_area, signal)
+                ),
+            )
+            _LOGGER.info(
+                manual_sighting_line(
+                    person,
+                    self.mac,
+                    sighting.room,
+                    own,
+                    state.attributes if state else {},
+                    stale,
+                )
+            )
         changed = (result, person, config, sighting, hints) != (
             self._result,
             self._person,

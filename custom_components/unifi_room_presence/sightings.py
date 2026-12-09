@@ -78,6 +78,30 @@ class SightingCallError(ValueError):
     """A call to the action is refused."""
 
 
+def manual_sighting_line(
+    person: str,
+    mac: str,
+    manual_room: str,
+    found: Any,
+    attributes: Mapping[str, Any],
+    staleness: str,
+) -> str:
+    """One log line: a manual sighting next to what the room finder alone said.
+
+    ``found`` is the finder's RoomResult computed without the sighting. The
+    line is for tuning the signal bands: the person is really in
+    ``manual_room``; the rest is what the finder saw.
+    """
+    agrees = (found.room or "").lower() == manual_room.lower()
+    return (
+        f"manual sighting: person={person} tracker={mac} room={manual_room} | "
+        f"finder: room={found.room} basis={found.basis} confidence={found.confidence} "
+        f"agrees={'yes' if agrees else 'no'} candidates={list(found.candidates)} | "
+        f"ap={found.ap_name} ap_mac={found.ap_mac} signal={attributes.get('signal')} "
+        f"radio={attributes.get('radio')} staleness={staleness}"
+    )
+
+
 def _key(name: object) -> str:
     return str(name).strip().casefold()
 

@@ -97,3 +97,11 @@ def test_settings_are_read_and_bad_values_fall_back():
     )
     assert bad.stale_night_factor == 4 and bad.stale_signal_after == 300
     assert len(warnings) == 2
+
+
+def test_log_manual_sightings_setting():
+    assert Settings().log_manual_sightings is False
+    assert parse_settings({"settings": {"log_manual_sightings": True}}).log_manual_sightings
+    warnings = []
+    bad = parse_settings({"settings": {"log_manual_sightings": "yes"}}, warnings.append)
+    assert bad.log_manual_sightings is False and len(warnings) == 1

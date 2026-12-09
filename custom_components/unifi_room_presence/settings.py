@@ -33,6 +33,7 @@ CONF_STALE_SIGNAL_AFTER = "stale_signal_after"
 CONF_STALE_AP_AFTER = "stale_ap_after"
 CONF_STALE_NIGHT_FACTOR = "stale_night_factor"
 CONF_MAX_STALE_SIGNAL = "max_stale_signal"
+CONF_LOG_MANUAL_SIGHTINGS = "log_manual_sightings"
 CONF_SCHEMA_VERSION = "schema_version"
 
 # The version of the YAML format this integration reads. Only a breaking
@@ -60,6 +61,8 @@ class Settings:
     stale_ap_after: float = 0.0
     stale_night_factor: float = 4.0
     max_stale_signal: float = 0.0
+    # Log every manual sighting next to what the room finder alone answered.
+    log_manual_sightings: bool = False
 
     def is_night(self, at: time) -> bool:
         """Return True if ``at`` is between the start and end of night."""
@@ -93,6 +96,18 @@ def _factor(
         say(f"settings: {key} {value!r} is not a number of 1 or more, using {default:g}")
         return default
     return float(value)
+
+
+def _flag(
+    raw: Mapping[str, Any], key: str, default: bool, say: Callable[[str], None]
+) -> bool:
+    if key not in raw:
+        return default
+    value = raw[key]
+    if not isinstance(value, bool):
+        say(f"settings: {key} {value!r} is not true or false, using {str(default).lower()}")
+        return default
+    return value
 
 
 def _percent(
@@ -131,7 +146,7 @@ def parse_settings(
         CONF_NIGHT, CONF_GATE_MARGIN, CONF_GATE_TRAP_AFTER, CONF_LOITER_HOLD,
         CONF_MIN_CONFIDENCE, CONF_SCHEMA_VERSION, CONF_STALE_UPDATE_AFTER,
         CONF_STALE_SIGNAL_AFTER, CONF_STALE_AP_AFTER, CONF_STALE_NIGHT_FACTOR,
-        CONF_MAX_STALE_SIGNAL,
+        CONF_MAX_STALE_SIGNAL, CONF_LOG_MANUAL_SIGHTINGS,
     }:
         say(f"settings: unknown option {key!r} ignored")
     night = raw.get(CONF_NIGHT) or {}
@@ -150,6 +165,7 @@ def parse_settings(
         stale_ap_after=_seconds(raw, CONF_STALE_AP_AFTER, 0.0, say),
         stale_night_factor=_factor(raw, CONF_STALE_NIGHT_FACTOR, 4.0, say),
         max_stale_signal=_seconds(raw, CONF_MAX_STALE_SIGNAL, 0.0, say),
+        log_manual_sightings=_flag(raw, CONF_LOG_MANUAL_SIGHTINGS, False, say),
     )
 
 

@@ -589,6 +589,39 @@ def test_client_room_sensor_runs_the_finder_end_to_end():
         assert (room.native_value, room._result.basis, room._result.confidence) == (
             "Front Porch", "face", 88,
         )
+        # With log_manual_sightings, a new manual sighting is logged next to what
+        # the finder alone says (off by default).
+        logged = []
+        sensor_mod._LOGGER = SimpleNamespace(info=lambda line: logged.append(line))
+        store._items["person.alice"].pop(0)
+        store.report(
+            "person.alice",
+            sightings_mod.Sighting("den", "manual", 100, True, now, now + 60),
+        )
+        room._refresh()
+        assert logged == []
+        room.hass.data[sensor_mod.DATA_SETTINGS] = settings_mod.parse_settings(
+            {"settings": {**block.get("settings", {}), "log_manual_sightings": True}}
+        )
+        store._items["person.alice"].pop(0)
+        store.report(
+            "person.alice",
+            sightings_mod.Sighting("den", "manual", 100, True, now + 1, now + 61),
+        )
+        room._refresh()
+        room._refresh()  # the same sighting is logged once
+        assert len(logged) == 1
+        assert "person=person.alice" in logged[0] and "room=den" in logged[0]
+        assert "finder: room=hallway" in logged[0] and "agrees=no" in logged[0]
+        assert "signal=" in logged[0]
+        store._items["person.alice"].pop(0)
+        room.hass.data[sensor_mod.DATA_SETTINGS] = settings_mod.parse_settings(block)
+        store.report(
+            "person.alice",
+            sightings_mod.Sighting("Front Porch", "face", 88, True, now, now + 60),
+        )
+        room._refresh()
+
         # A weaker sighting elsewhere changes nothing; once the strong one is
         # gone, it is only a hint, and the den is one of the two rooms left (the
         # hallway sensor is on, which alone would decide the hallway).

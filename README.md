@@ -101,11 +101,14 @@ unifi_room_presence:
     stale_ap_after: 0
     stale_night_factor: 4
     max_stale_signal: 0
+    log_manual_sightings: false
     min_confidence: 0
     schema_version: 1
 ```
 
 Seconds, except `night`, `stale_night_factor`, `min_confidence` and `schema_version`. The values shown are the defaults. `night` is when `night_avoid` applies and when a person's own bedroom is the last guess; `gate_margin`, `gate_trap_after` and `loiter_hold` are explained under the Room sensor, the `stale_*` ones and `max_stale_signal` under Staleness.
+
+`log_manual_sightings` (default `false`): when `true`, every new `manual` sighting writes one line to the log (info level, logger `custom_components.unifi_room_presence.sensor`), once per tracker of the person. It says where the person really is, next to what the room finder alone answered without that sighting (room, basis, confidence, candidates, whether they agree) and what it saw (AP, signal, radio, staleness). Use it to tune the signal bands: report a `manual` sighting each time the placement is wrong, then read the lines. Turn on the logger with `logger: logs: custom_components.unifi_room_presence.sensor: info` if your log level hides info lines.
 
 `min_confidence` (0 to 100, default 0, which changes nothing) is the lowest confidence the room finder may answer with. A result below it names no room: the Room sensor is unknown, as for `no_match`, and its `basis`, `confidence` and `candidates` attributes still show what the finder found. It applies to the finder's own steps (not to a sighting or a radio rule). A value outside 0 to 100 is ignored with a warning.
 
