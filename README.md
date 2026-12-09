@@ -25,7 +25,7 @@ The core integration's device trackers expose few attributes, and no new ones ar
 
 **Client devices and trackers** (one per wireless client)
 - A `device_tracker` entity per client, **disabled by default**. Enable the ones you want in the entity settings and link them to a person. The client's device, named after its alias in the controller, is created when the tracker is enabled. Home or not home follows the controller, with a configurable detection time.
-- While the client is connected the tracker has these attributes: `ap_mac`, `essid`, `radio`, `radio_proto`, `vlan`, `signal`, `rssi`, `authorized`, `is_11r`, `is_guest`, `_is_guest_by_uap`, `qos_policy_applied`, `name`, `oui`, `mac`, `ip`, `host_name` and `guest`. While it is away only `mac`, `name`, `oui` and `guest` remain.
+- While the client is connected the tracker has these attributes: `ap_mac`, `essid`, `radio`, `radio_proto`, `vlan`, `signal`, `rssi`, `authorized`, `is_11r`, `is_guest`, `_is_guest_by_uap`, `qos_policy_applied`, `name`, `oui`, `mac`, `ip`, `host_name`, `guest` and `staleness` (see Staleness). While it is away only `mac`, `name`, `oui` and `guest` remain.
 - Entities on each enabled client's device: a *Room* sensor (see below, with `basis` and `confidence` attributes), an *AP distance* sensor and a *Signal correction* number in dB (default 0, a per-device adjustment).
 - A device for each room in your `rooms:` configuration that is also a Home Assistant Area, assigned to that area, with a *People* sensor (see below).
 - On each access point's device: *Reference signal at 1 m* and *Path loss exponent* numbers, the calibration of the distance estimate.
@@ -96,11 +96,16 @@ unifi_room_presence:
     gate_margin: 5
     gate_trap_after: 600
     loiter_hold: 60
+    stale_update_after: 90
+    stale_signal_after: 300
+    stale_ap_after: 0
+    stale_night_factor: 4
+    max_stale_signal: 0
     min_confidence: 0
     schema_version: 1
 ```
 
-Seconds, except `night`, `min_confidence` and `schema_version`. The values shown are the defaults. `night` is when `night_avoid` applies and when a person's own bedroom is the last guess; `gate_margin`, `gate_trap_after` and `loiter_hold` are explained under the Room sensor.
+Seconds, except `night`, `stale_night_factor`, `min_confidence` and `schema_version`. The values shown are the defaults. `night` is when `night_avoid` applies and when a person's own bedroom is the last guess; `gate_margin`, `gate_trap_after` and `loiter_hold` are explained under the Room sensor, the `stale_*` ones and `max_stale_signal` under Staleness.
 
 `min_confidence` (0 to 100, default 0, which changes nothing) is the lowest confidence the room finder may answer with. A result below it names no room: the Room sensor is unknown, as for `no_match`, and its `basis`, `confidence` and `candidates` attributes still show what the finder found. It applies to the finder's own steps (not to a sighting or a radio rule). A value outside 0 to 100 is ignored with a warning.
 
@@ -164,11 +169,22 @@ For a connected client the Room sensor decides in this order, and the first step
 10. The rooms are ranked: the person's own bedroom, then the others, then other people's bedrooms. The first one whose occupancy sensor is on wins (`occupied`, 60), never another person's bedroom. At night the own bedroom is the last guess (`night`, 65).
 11. **order** (35): the first ranked room.
 
-The confidence is reduced by 25 without a signal, 10 within 3 dB of a band edge (not for `sensor` and `claim`), 10 if the tracker has not updated for 15 minutes, and 5 when a gate was skipped for the room chosen. The answer is recalculated when a tracker, a sensor, a hint, a `special_purpose` entity or a room's *People* changes, and every 10 seconds for the steps that depend on time alone. If the AP's area has no `access_points` entry, the area itself is used.
+The confidence is reduced by 25 without a signal, 10 within 3 dB of a band edge (not for `sensor` and `claim`), 20, 10 or 5 when the client's data is `stale update`, `stale signal` or `stale ap` (see Staleness), and 5 when a gate was skipped for the room chosen. The answer is recalculated when a tracker, a sensor, a hint, a `special_purpose` entity or a room's *People* changes, and every 10 seconds for the steps that depend on time alone. If the AP's area has no `access_points` entry, the area itself is used.
 
 ### People in a room
 
 Each room in `rooms:` whose name is an Area gets a device in that area with a *People* sensor. Its state is the number of people in the room, the attribute `people` lists their person entities, `names` their friendly names in the same order, and the attribute `occupancy_sensor` is the room's `occupancy_sensor` from the configuration (empty when it has none). A person is in the room that the *Room* sensor of their most confident tracker reports (the most recently updated one if equal), for every person that has one of this integration's trackers. The icon follows the count: an outline for nobody, one person for one, and several people for two or more. A connected guest device (see Guests) that has a *Room* is placed the same way: the attribute `guests` lists the entity ids of the guest devices there. `people`, `names` and the count stay people only. Room names are compared without regard to case. A room that is only a sensor, such as stairs, gets no device.
+
+#### Staleness
+
+The integration keeps three timestamps per client, in memory only (they start again when Home Assistant restarts or the client connects anew): when the controller last reported the client, when the signal last differed from the current one, and when the access point last differed. The tracker's `staleness` attribute (only while connected) shows the first that applies:
+
+- `stale update`: no report for `stale_update_after` seconds (default 90).
+- `stale signal`: reports keep arriving but the signal has not changed for `stale_signal_after` seconds (default 300).
+- `stale ap`: the access point has not changed for `stale_ap_after` seconds (default 0, off; a person sitting still never changes access point).
+- `ok` otherwise.
+
+A setting of 0 turns that check off. At night all three limits are multiplied by `stale_night_factor` (default 4), since people are still then. The room finder lowers the confidence by 20, 10 or 5 for the three states. `max_stale_signal` (default 0, off) is stricter: when the signal has not changed for that many seconds, outside the night hours, the Room sensor stops trusting it: no room, `basis` `stale`, confidence 0, and the next evaluation starts as for a client with no room. Sightings, away and radio rules are still answered before it.
 
 Three more entities sit on each room device. *Entered or left* is an `event` entity with the types `person_entered` and `person_left` and the event data `person` and `name`; nothing fires for who is already there when it starts or while Home Assistant starts. *Last occupied* is a timestamp sensor holding when the room last went from clear to occupied (the same reading as *Occupied*); it keeps its value across restarts and is unknown until the first time. *Status* is a diagnostic sensor, **disabled by default**, reading `configured` when the room has any option in `rooms:` and `defaults` otherwise, with the attributes `must_be_on`, `loiter`, `single_occupancy`, `gated_by` (the names of its gate rooms) and `occupancy_sensor`.
 
@@ -221,7 +237,7 @@ unifi_room_presence:
 
 - With `type: sighting`, a score at or above the threshold decides step 0; a lower one is kept as a hint. With `type: hint`, a score at or above the threshold is a hint and a lower one is ignored.
 - A configured source only works in its `rooms`; a call for another room fails.
-- `name` cannot be one of the room finder's own bases (`sensor`, `gate`, `pruned`, `single`, `claim`, `fallback`, `context`, `loiter`, `no_match`, `habit`, `hints`, `occupied`, `night`, `order`, `radio`) or `sighting` or `manual`. A wrong `sightings` block fails the load, with a message in the log.
+- `name` cannot be one of the room finder's own bases (`sensor`, `gate`, `pruned`, `single`, `claim`, `fallback`, `context`, `loiter`, `no_match`, `habit`, `hints`, `occupied`, `night`, `order`, `radio`, `stale`) or `sighting` or `manual`. A wrong `sightings` block fails the load, with a message in the log.
 
 Sightings are kept in memory only.
 

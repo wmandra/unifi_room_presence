@@ -59,7 +59,7 @@ HOLD_MAX = 3600
 FINDER_BASES = frozenset(
     {
         "sensor", "gate", "pruned", "single", "claim", "fallback", "context",
-        "loiter", "no_match", "habit", "hints", "occupied", "night", "order",
+        "loiter", "no_match", "habit", "hints", "occupied", "night", "order", "stale",
         "radio",
     }
 )

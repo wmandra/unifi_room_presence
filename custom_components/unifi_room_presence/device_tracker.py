@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import time
 from typing import Any
 
@@ -23,17 +23,20 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_send,
 )
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.util import dt as dt_util
 
-from . import guest
+from . import guest, staleness
 from .client_entities import client_device_info
 from .const import (
     CLIENT_CONNECTED_ATTRIBUTES,
     CLIENT_STATIC_ATTRIBUTES,
+    DATA_SETTINGS,
     DOMAIN,
     UNRECORDED_ATTRIBUTES,
 )
 from .hub import Hub
+from .settings import Settings
 
 
 async def async_setup_entry(
@@ -96,6 +99,11 @@ class ClientTracker(ScannerEntity):
         self._connected = False
         self._cancel_timer: CALLBACK_TYPE | None = None
         self._last_summary: tuple[bool, bool] | None = None
+        # When the controller last reported this client and when its signal and
+        # AP last differed (staleness.py). In memory only, for the Room sensor
+        # and the staleness attribute.
+        self.seen = staleness.ClientSeen()
+        self._staleness: str | None = None
 
         # Home Assistant 2026.12 gives a tracker its own device info and warns
         # when an integration has none. Earlier versions ignore it and use the
@@ -188,7 +196,25 @@ class ClientTracker(ScannerEntity):
         attributes = {key: raw[key] for key in names if key in raw}
         attributes.setdefault("mac", self.mac)
         attributes["guest"] = self.is_guest
+        if self._connected:
+            self._staleness = self._current_staleness()
+            attributes["staleness"] = self._staleness
+        else:
+            self._staleness = None
         return attributes
+
+    def _current_staleness(self) -> str:
+        """Return how stale this client's data is now (staleness.py)."""
+        settings = self.hass.data.get(DATA_SETTINGS) or Settings()
+        return staleness.status(
+            self.seen, time.time(), settings, settings.is_night(dt_util.now().time())
+        )
+
+    @callback
+    def _check_staleness(self, now: datetime | None = None) -> None:
+        """Write the state again when the staleness changed (it depends on time)."""
+        if self._connected and self._current_staleness() != self._staleness:
+            self.async_write_ha_state()
 
     # ------------------------------------------------------------- lifecycle
 
@@ -212,6 +238,15 @@ class ClientTracker(ScannerEntity):
             )
         )
         self._recompute()
+        # After a reload the controller still says when it last saw the client.
+        reported = self.hub.client_raw(self.mac).get("last_seen")
+        if self._connected and isinstance(reported, (int, float)) and 0 < reported <= time.time():
+            self.seen.report = float(reported)
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass, self._check_staleness, timedelta(seconds=15)
+            )
+        )
         self._announce()
         self._notify()
         async_dispatcher_send(self.hass, self.hub.signal_tracker_added, self.mac)
@@ -219,6 +254,7 @@ class ClientTracker(ScannerEntity):
     @callback
     def _client_event(self, event: ItemEvent, mac: str) -> None:
         """The controller sent new data for this client."""
+        self.seen.observe_raw(time.time(), self.hub.client_raw(self.mac))
         self._recompute()
         self.async_write_ha_state()
         self._announce()
@@ -256,6 +292,9 @@ class ClientTracker(ScannerEntity):
             )
             if remaining is not None:
                 connected = True
+                if not self._connected:
+                    # Newly connected: everything about it starts as new.
+                    self.seen.reset(now, client.raw.get("ap_mac"), client.raw.get("signal"))
                 self._cancel_timer = async_call_later(
                     self.hass, remaining + 1, self._timer_fired
                 )

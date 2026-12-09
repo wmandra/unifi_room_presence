@@ -392,15 +392,17 @@ def test_confidence_penalties():
     base = place("hall3", -50)
     assert (base.basis, base.confidence) == ("order", 35)
     assert place("hall3", None).confidence == 35 - 25
-    assert place("hall3", -50, tracker_age=1000.0).confidence == 35 - 10
-    assert place("hall3", -50, tracker_age=900.0).confidence == 35
+    assert place("hall3", -50, staleness="stale update").confidence == 35 - 20
+    assert place("hall3", -50, staleness="stale signal").confidence == 35 - 10
+    assert place("hall3", -50, staleness="stale ap").confidence == 35 - 5
+    assert place("hall3", -50, staleness="ok").confidence == 35
     edge = place("hallway", -52)  # within 3 dB below the -50 floor of the band above
     assert (edge.room, edge.basis, edge.confidence) == ("den", "order", 35 - 10)
     assert place("hallway", -54).confidence == 35  # 4 dB below: no longer an edge
 
 
 def test_confidence_never_drops_below_5():
-    r = place("hall3", None, tracker_age=2000.0)
+    r = place("hall3", None, staleness="stale update")
     assert r.confidence == 5 and r.basis == "order"
 
 
