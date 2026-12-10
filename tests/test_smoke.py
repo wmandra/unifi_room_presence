@@ -851,6 +851,75 @@ def test_ap_status_is_on_only_when_connected_and_adopted():
     assert missing.is_on is False and missing.extra_state_attributes == {"adopted": False, "state": None}
 
 
+def test_ap_entities_are_unavailable_when_the_controller_no_longer_lists_the_ap():
+    extras = _load("hub_extras")
+    devices = {"ap:1": SimpleNamespace(raw={"type": "uap", "mac": "ap:1"})}
+    hub = _hub_with_aps(devices, {})
+    hub.available = True
+    clients = extras.ApClients(hub, "ap:1")
+    status = extras.ApStatus(hub, "ap:1")
+    assert clients.available and status.available
+    del devices["ap:1"]  # forgotten in the controller
+    assert not clients.available and not status.available
+    devices["ap:1"] = SimpleNamespace(raw={"type": "uap", "mac": "ap:1"})  # adopted again
+    assert clients.available and status.available
+    hub.available = False  # controller unreachable
+    assert not clients.available and not status.available
+
+
+def test_an_access_point_device_is_removable_only_when_the_controller_dropped_it():
+    extras = _load("hub_extras")
+    live = "aa:bb:cc:dd:ee:01"
+    gone = "aa:bb:cc:dd:ee:02"
+    devices = {live: SimpleNamespace(raw={"type": "uap", "mac": live})}
+    hub = _hub_with_aps(devices, {})
+    hub.available = True
+
+    def device(identifiers=(), connections=()):
+        return SimpleNamespace(identifiers=set(identifiers), connections=set(connections))
+
+    assert extras.ap_device_removable(hub, device([("unifi_room_presence", gone)]))
+    assert extras.ap_device_removable(hub, device([("unifi_room_presence", gone.upper())]))
+    assert not extras.ap_device_removable(hub, device([("unifi_room_presence", live)]))
+    assert not extras.ap_device_removable(hub, device([("unifi_room_presence", live.upper())]))
+    # Rooms, WLANs, the controller and clients are not access points.
+    assert not extras.ap_device_removable(hub, device([("unifi_room_presence", "default-wlan-abc")]))
+    assert not extras.ap_device_removable(hub, device([("unifi_room_presence", "den")]))
+    assert not extras.ap_device_removable(hub, device([("unifi_room_presence", "default")]))
+    assert not extras.ap_device_removable(hub, device(connections=[("mac", gone)]))
+    assert not extras.ap_device_removable(hub, device([("other_domain", gone)]))
+    # Nothing is offered while the controller cannot be reached.
+    hub.available = False
+    assert not extras.ap_device_removable(hub, device([("unifi_room_presence", gone)]))
+
+
+def test_the_remove_device_handler_accepts_a_dropped_access_point():
+    import asyncio
+
+    init = _load("__init__")
+    gone = "aa:bb:cc:dd:ee:02"
+    live = "aa:bb:cc:dd:ee:01"
+    devices = {live: SimpleNamespace(raw={"type": "uap", "mac": live})}
+    hub = _hub_with_aps(devices, {})
+    hub.available = True
+    hub.site = "default"
+    entry = SimpleNamespace(runtime_data=hub)
+
+    def device(mac):
+        return SimpleNamespace(identifiers={("unifi_room_presence", mac)}, connections=set())
+
+    saved = init.enabled_tracker_macs
+    init.enabled_tracker_macs = lambda hass, entry: set()
+    try:
+        assert asyncio.run(init.async_remove_config_entry_device(None, entry, device(gone)))
+        assert not asyncio.run(init.async_remove_config_entry_device(None, entry, device(live)))
+        assert not asyncio.run(
+            init.async_remove_config_entry_device(None, SimpleNamespace(runtime_data=None), device(gone))
+        )
+    finally:
+        init.enabled_tracker_macs = saved
+
+
 def test_people_not_placed_lists_people_home_without_a_room():
     rp = _load("room_people")
     persons = [

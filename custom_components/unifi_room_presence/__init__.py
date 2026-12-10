@@ -348,12 +348,15 @@ async def _async_options_updated(
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: ConfigEntry, device: dr.DeviceEntry
 ) -> bool:
-    """Let the user delete a WLAN the integration does not want or a client without an enabled tracker."""
+    """Let the user delete a WLAN the integration does not want, a client without an enabled tracker, or an access point the controller no longer lists."""
+    from .hub_extras import ap_device_removable  # noqa: PLC0415
     from .image import wlan_device_removable  # noqa: PLC0415
 
     hub = getattr(entry, "runtime_data", None)
     if hub is None:
         return False
-    return wlan_device_removable(hub, device) or client_device_removable(
-        device, enabled_tracker_macs(hass, entry)
+    return (
+        wlan_device_removable(hub, device)
+        or ap_device_removable(hub, device)
+        or client_device_removable(device, enabled_tracker_macs(hass, entry))
     )

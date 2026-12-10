@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import re
 from typing import Any
 
 from aiounifi.interfaces.api_handlers import ItemEvent
@@ -25,6 +26,8 @@ from .room_people import people_not_placed
 
 STATE_CONNECTED = 1  # the controller's device state for a connected device
 
+_MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$", re.IGNORECASE)
+
 
 def ap_macs(hub: Hub) -> dict[str, Any]:
     """Return the access points the controller knows, by MAC."""
@@ -34,6 +37,24 @@ def ap_macs(hub: Hub) -> dict[str, Any]:
         if raw.get("type") == "uap" and raw.get("mac"):
             found[raw["mac"]] = device
     return found
+
+
+def ap_device_removable(hub: Hub, device: Any) -> bool:
+    """Return True for an access point device the controller no longer lists.
+
+    An access point device has the access point's MAC as its identifier (rooms,
+    WLANs and the controller have other identifiers). An access point that was
+    forgotten in the controller, or replaced, stays in Home Assistant with its
+    entities until the user deletes the device. Nothing is offered while the
+    controller cannot be reached, because its device list is then unknown.
+    """
+    if not hub.available:
+        return False
+    live = {mac.lower() for mac in ap_macs(hub)}
+    for domain, ident in device.identifiers:
+        if domain == DOMAIN and _MAC.match(str(ident)):
+            return str(ident).lower() not in live
+    return False
 
 
 def clients_on(hub: Hub, ap_mac: str) -> int:
@@ -91,8 +112,8 @@ class _ApEntity:
 
     @property
     def available(self) -> bool:
-        """Available while the controller is reachable."""
-        return self.hub.available
+        """Available while the controller is reachable and still lists this access point."""
+        return self.hub.available and self._device() is not None
 
 
 class ApClients(_ApEntity, SensorEntity):
@@ -152,6 +173,9 @@ class ApClients(_ApEntity, SensorEntity):
             self.hub.api.clients.subscribe(self._update, (ItemEvent.ADDED, ItemEvent.CHANGED, ItemEvent.DELETED))
         )
         self.async_on_remove(
+            self.hub.api.devices.subscribe(self._update, (ItemEvent.ADDED, ItemEvent.DELETED))
+        )
+        self.async_on_remove(
             self.hass.bus.async_listen(
                 EVENT_STATE_CHANGED,
                 self._update,
@@ -199,7 +223,10 @@ class ApStatus(_ApEntity, BinarySensorEntity):
     async def async_added_to_hass(self) -> None:
         """Follow the controller's device updates."""
         self.async_on_remove(
-            self.hub.api.devices.subscribe(self._on_device, (ItemEvent.CHANGED,))
+            self.hub.api.devices.subscribe(
+                self._on_device,
+                (ItemEvent.ADDED, ItemEvent.CHANGED, ItemEvent.DELETED),
+            )
         )
 
     @callback
