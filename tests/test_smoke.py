@@ -162,7 +162,7 @@ def test_same_hostname_different_macs_get_separate_trackers():
     hub = _make_hub(clients=clients)
     trackers = [tracker_mod.ClientTracker(hub, m) for m in macs]
     assert {t.mac_address for t in trackers} == set(macs)
-    assert {t._attr_name for t in trackers} == {"iPhone"}
+    assert {t._attr_name for t in trackers} == {"iPhone aa01", "iPhone aa02"}
 
 
 def test_hub_guest_rules():

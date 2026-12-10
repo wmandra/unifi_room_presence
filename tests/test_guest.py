@@ -142,7 +142,10 @@ def test_seconds_until_away():
 
 def test_label_order():
     assert guest.label({"name": "Alice - iPhone", "hostname": "iPhone"}, "aa") == "Alice - iPhone"
-    assert guest.label({"hostname": "iPhone"}, "aa") == "iPhone"
+    assert guest.label({"hostname": "iPhone"}, "aa") == "iPhone aa"
+    assert (
+        guest.label({"hostname": "iPhone"}, "fe:e9:9d:c4:3f:f0") == "iPhone 3ff0"
+    )
     assert guest.label({}, "aa:bb:cc:dd:ee:ff") == "aa:bb:cc:dd:ee:ff"
     assert guest.label({"name": ""}, "mac") == "mac"
 

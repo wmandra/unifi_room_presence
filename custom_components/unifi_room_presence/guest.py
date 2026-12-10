@@ -113,8 +113,17 @@ def seconds_until_away(
 
 
 def label(raw: Mapping[str, Any], mac: str) -> str:
-    """Return the display name: UniFi alias, then host name, then MAC."""
-    return raw.get("name") or raw.get("hostname") or mac
+    """Return the display name: UniFi alias, then host name plus the last 4 of the MAC, then MAC.
+
+    Many clients share a host name (every iPhone reports "iPhone"), so a host
+    name alone is not enough to tell two clients apart.
+    """
+    if name := raw.get("name"):
+        return name
+    if hostname := raw.get("hostname"):
+        suffix = mac.replace(":", "")[-4:]
+        return f"{hostname} {suffix}" if suffix else hostname
+    return mac
 
 
 def mac_from_unique_id(unique_id: str) -> str | None:
