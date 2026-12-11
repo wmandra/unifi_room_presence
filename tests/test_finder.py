@@ -461,3 +461,67 @@ def test_min_confidence_counts_the_penalties():
     ctx.settings = parse_settings({"settings": {"min_confidence": 70}})
     assert finder.place(ctx, "kitchen", -50).room == "kitchen"      # single, 85
     assert finder.place(ctx, "kitchen", None).room is None           # 85 - 25 = 60
+
+
+# --- radio and penalty on a band --------------------------------------------
+
+
+def _radio_ctx(**kw):
+    from dataclasses import replace
+
+    access_points = parse_access_points(
+        {
+            "access_points": {
+                "hall10": {
+                    "signal_bands": [
+                        {"min": -60, "rooms": ["kitchen"]},
+                        {"rooms": ["den"]},
+                        {"radio": "6ghz", "min": -65, "rooms": ["stairs"], "penalty": 20},
+                        {"radio": "6ghz", "min": -50, "rooms": ["den"]},
+                    ]
+                }
+            }
+        }
+    )
+    return replace(
+        make(**kw),
+        access_points=access_points,
+        canonical=lambda name: name.strip().lower() if name else None,
+    )
+
+
+def test_place_uses_the_bands_of_the_clients_radio():
+    ctx = _radio_ctx()
+    assert finder.place(ctx, "hall10", -55).room == "kitchen"  # no radio: plain bands
+    assert finder.place(ctx, "hall10", -55, "na").room == "kitchen"
+    assert finder.place(ctx, "hall10", -55, "6e").room == "stairs"
+    assert finder.place(ctx, "hall10", -45, "6e").room == "den"
+
+
+def test_a_band_penalty_lowers_the_confidence_but_not_the_room():
+    ctx = _radio_ctx()
+    plain = finder.place(ctx, "hall10", -55, "na")
+    penalised = finder.place(ctx, "hall10", -55, "6e")
+    assert (plain.room, plain.confidence) == ("kitchen", 85)
+    assert (penalised.room, penalised.basis, penalised.confidence) == ("stairs", "single", 65)
+    assert finder.place(ctx, "hall10", -45, "6e").confidence == 85  # that band has none
+
+
+def test_a_band_penalty_is_not_taken_off_a_sensor_placement():
+    from dataclasses import replace
+
+    ctx = replace(
+        _radio_ctx(on={"hallway"}),
+        access_points=parse_access_points(
+            {"access_points": {"hall10": {"signal_bands": [
+                {"radio": "6ghz", "rooms": ["hallway"], "penalty": 30}]}}}
+        ),
+    )
+    r = finder.place(ctx, "hall10", -55, "6e")
+    assert (r.room, r.basis, r.confidence) == ("hallway", "sensor", 92)
+
+
+def test_a_6ghz_client_below_every_6ghz_band_gets_no_plain_band():
+    ctx = _radio_ctx()
+    assert finder.place(ctx, "hall10", -80, "6e").room != "den"  # not the plain catch-all
+    assert finder.place(ctx, "hall10", -80, "na").room == "den"

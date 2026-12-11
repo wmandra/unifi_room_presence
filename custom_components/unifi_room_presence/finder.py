@@ -84,13 +84,15 @@ class Context:
 
 def _result(
     room: str | None, why: str, candidates: Sequence[str], *, has_signal: bool,
-    edge: bool, staleness: str, bypassed: bool, minimum: int = 0,
+    edge: bool, staleness: str, bypassed: bool, minimum: int = 0, band_penalty: int = 0,
 ) -> RoomResult:
     if why == "no_match":
         return RoomResult(room=None, basis=why, confidence=0, candidates=tuple(candidates))
     penalty = 0 if has_signal else PENALTY_NO_SIGNAL
     if edge and why not in ("sensor", "claim"):
         penalty += PENALTY_EDGE
+    if band_penalty and why not in ("sensor", "claim"):
+        penalty += band_penalty
     penalty += PENALTY_STALE.get(staleness, 0)
     if bypassed:
         penalty += PENALTY_GATE_BYPASSED
@@ -102,7 +104,9 @@ def _result(
     return RoomResult(room, basis=why, confidence=confidence, candidates=tuple(candidates))
 
 
-def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult | None:
+def place(
+    ctx: Context, ap_area: str | None, signal: float | None, radio: str | None = None
+) -> RoomResult | None:
     """Return the room for a signal on the AP in ``ap_area``.
 
     None when the AP's area has no configuration, so that the caller can fall
@@ -113,7 +117,7 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
         return None
     has_signal = signal is not None
     sig = signal if signal is not None else 0.0
-    match = match_band(config, sig)
+    match = match_band(config, sig, radio)
     if match is not None and not match.rooms:
         # An empty band (rooms: []): nothing is possible at this signal, so no
         # room and no guessing; unlike a signal no band reaches, which goes on
@@ -121,6 +125,7 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
         return RoomResult(None, basis="no_match", confidence=0, candidates=())
     cands = list(match.rooms) if match else []
     edge = bool(match and match.edge)
+    band_penalty = match.penalty if match else 0
     rooms, settings = ctx.rooms, ctx.settings
 
     def must_be_on(name: str) -> bool:
@@ -145,7 +150,7 @@ def place(ctx: Context, ap_area: str | None, signal: float | None) -> RoomResult
         return _result(
             room, why, cands, has_signal=has_signal, edge=edge, staleness=ctx.staleness,
             bypassed=_key(room) in bypassed_rooms if room else False,
-            minimum=settings.min_confidence,
+            minimum=settings.min_confidence, band_penalty=band_penalty,
         )
 
     ap_key = _key(ap_area)

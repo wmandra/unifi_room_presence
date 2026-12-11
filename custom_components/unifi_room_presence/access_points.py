@@ -12,7 +12,11 @@ Pure helpers, no Home Assistant imports. The optional block looks like:
           fallbacks: [master bedroom, east bedroom]
 
 Bands are checked strongest to weakest; the first whose ``min`` (dBm) the
-signal meets wins. An entry without ``min`` catches everything. A missing
+signal meets wins. An entry without ``min`` catches everything. A band can
+name a ``radio`` (``2_4ghz``, ``5ghz`` or ``6ghz``): a client on that radio
+uses only the bands of its radio when the access point has any, and the bands
+without ``radio`` otherwise. A band can also carry a ``penalty``, taken off the
+confidence of a placement made from that band. A missing
 signal counts as 0 dBm, the strongest band, as the macro does. Room order is
 kept. Room names are free text. ``fallbacks`` are rooms added back when
 nothing else is left (not used yet).
@@ -29,6 +33,12 @@ CONF_SIGNAL_BANDS = "signal_bands"
 CONF_FALLBACKS = "fallbacks"
 CONF_MIN = "min"
 CONF_ROOMS = "rooms"
+CONF_RADIO = "radio"
+CONF_PENALTY = "penalty"
+
+# The name of a radio in a band, and the controller's name for it (the tracker's
+# ``radio`` attribute).
+RADIOS = {"2_4ghz": "ng", "5ghz": "na", "6ghz": "6e"}
 
 
 @dataclass(frozen=True)
@@ -40,6 +50,8 @@ class Band:
 
     min: float | None
     rooms: tuple[str, ...]
+    radio: str | None = None  # the controller's name (ng, na, 6e); None: any radio
+    penalty: int = 0          # taken off the confidence of a placement from this band
 
 
 @dataclass(frozen=True)
@@ -58,12 +70,18 @@ def _rooms(value: Any) -> tuple[str, ...]:
     return tuple(str(room).strip() for room in value if str(room).strip())
 
 
+def _radio_name(value: Any) -> str | None:
+    """Return the controller's name for a radio written in a band, or None."""
+    return RADIOS.get(str(value).strip().lower().replace(".", "_"))
+
+
 def _parse_bands(
     area: str, items: Any, say: Callable[[str], None]
 ) -> tuple[Band, ...]:
     bands: list[Band] = []
     for item in items or []:
-        if not isinstance(item, Mapping) or set(item) - {CONF_MIN, CONF_ROOMS}:
+        allowed = {CONF_MIN, CONF_ROOMS, CONF_RADIO, CONF_PENALTY}
+        if not isinstance(item, Mapping) or set(item) - allowed:
             say(f"access_points {area}: band {item!r} ignored")
             continue
         rooms = _rooms(item.get(CONF_ROOMS))
@@ -79,17 +97,44 @@ def _parse_bands(
         except (TypeError, ValueError):
             say(f"access_points {area}: min {floor!r} is not a number, ignored")
             continue
-        bands.append(Band(floor, rooms))
-    bounded = sorted(
-        (b for b in bands if b.min is not None), key=lambda b: b.min, reverse=True
-    )
-    catch_all = [b for b in bands if b.min is None]
-    if len(catch_all) > 1:
-        say(
-            f"access_points {area}: more than one band without min; "
-            "only the first is used"
+        radio = None
+        if item.get(CONF_RADIO) is not None:
+            radio = _radio_name(item[CONF_RADIO])
+            if radio is None:
+                say(
+                    f"access_points {area}: radio {item[CONF_RADIO]!r} is not one of "
+                    f"{', '.join(RADIOS)}, band ignored"
+                )
+                continue
+        penalty = 0
+        if item.get(CONF_PENALTY) is not None:
+            try:
+                penalty = int(round(float(item[CONF_PENALTY])))
+                if penalty < 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                say(
+                    f"access_points {area}: penalty {item[CONF_PENALTY]!r} is not a "
+                    "number of 0 or more, ignored"
+                )
+                penalty = 0
+        bands.append(Band(floor, rooms, radio, penalty))
+    # Each radio (and the bands without one) is its own list: strongest first,
+    # and at most one band without min, last.
+    ordered: list[Band] = []
+    for radio in (None, *RADIOS.values()):
+        group = [b for b in bands if b.radio == radio]
+        bounded = sorted(
+            (b for b in group if b.min is not None), key=lambda b: b.min, reverse=True
         )
-    return tuple(bounded + catch_all[:1])
+        catch_all = [b for b in group if b.min is None]
+        if len(catch_all) > 1:
+            say(
+                f"access_points {area}: more than one band without min"
+                f"{'' if radio is None else f' for {radio}'}; only the first is used"
+            )
+        ordered += bounded + catch_all[:1]
+    return tuple(ordered)
 
 
 def parse_access_points(
@@ -120,6 +165,7 @@ class BandMatch:
 
     rooms: tuple[str, ...]
     edge: bool
+    penalty: int = 0
 
 
 def lookup(
@@ -142,7 +188,22 @@ def lookup(
     return None
 
 
-def match_band(config: AccessPointConfig, signal: float | None) -> BandMatch | None:
+def bands_for(config: AccessPointConfig, radio: str | None) -> tuple[Band, ...]:
+    """Return the bands a client on ``radio`` is checked against.
+
+    The access point's bands for that radio when it has any, otherwise the
+    bands without a radio. ``radio`` is the controller's name (ng, na, 6e).
+    """
+    if radio:
+        own = tuple(b for b in config.bands if b.radio == radio)
+        if own:
+            return own
+    return tuple(b for b in config.bands if b.radio is None)
+
+
+def match_band(
+    config: AccessPointConfig, signal: float | None, radio: str | None = None
+) -> BandMatch | None:
     """Return the first band the signal reaches, or None if none.
 
     A missing signal counts as 0 dBm, the strongest band. The signal is near an
@@ -150,14 +211,14 @@ def match_band(config: AccessPointConfig, signal: float | None) -> BandMatch | N
     the floor of the next stronger band; a lone band has no edge.
     """
     level = 0.0 if signal is None else float(signal)
-    bands = config.bands
+    bands = bands_for(config, radio)
     for index, band in enumerate(bands):
         if band.min is None or level >= band.min:
             edge = len(bands) > 1 and (
                 (band.min is not None and level - band.min < 3)
                 or (index > 0 and bands[index - 1].min - level <= 3)
             )
-            return BandMatch(band.rooms, edge)
+            return BandMatch(band.rooms, edge, band.penalty)
     return None
 
 
@@ -167,11 +228,12 @@ def band_rooms(
     signal: float | None,
     *,
     canonical: Callable[[str], str | None],
+    radio: str | None = None,
 ) -> tuple[str, ...]:
     """Return the rooms allowed for a signal on the AP in ``ap_area``.
 
     Empty if the area has no bands or no band matches.
     """
     config = lookup(access_points, ap_area, canonical=canonical)
-    match = match_band(config, signal) if config else None
+    match = match_band(config, signal, radio) if config else None
     return match.rooms if match else ()

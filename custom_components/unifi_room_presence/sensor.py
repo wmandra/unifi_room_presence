@@ -364,6 +364,8 @@ class ClientRoom(_ClientLookup, SensorEntity):
             hint_rooms=hints,
         )
 
+        radio = (state.attributes if state else {}).get("radio")
+
         def placer(ap_area: str | None, signal: float | None) -> RoomResult | None:
             if frozen:
                 # Reports keep coming but the signal has not differed for
@@ -372,7 +374,7 @@ class ClientRoom(_ClientLookup, SensorEntity):
                 # current room, so no gate holds anyone). A sighting, a client
                 # that is not home and a radio rule are answered before this.
                 return RoomResult(basis=BASIS_STALE)
-            return place(context, ap_area, signal)
+            return place(context, ap_area, signal, radio)
 
         result = find_room(
             state.state if state else None,
@@ -404,7 +406,7 @@ class ClientRoom(_ClientLookup, SensorEntity):
                 self._find_ap,
                 radio_rule=radio_rule,
                 placer=lambda ap_area, signal: (
-                    RoomResult(basis=BASIS_STALE) if frozen else place(alone, ap_area, signal)
+                    RoomResult(basis=BASIS_STALE) if frozen else place(alone, ap_area, signal, radio)
                 ),
             )
             _LOGGER.info(
