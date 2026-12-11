@@ -158,7 +158,7 @@ unifi_room_presence:
 - Room order is kept, and room names are free text. A missing signal counts as the strongest band.
 - `fallbacks` are added back when nothing else is left (step 5 below).
 - `radio` on a band (`2_4ghz`, `5ghz` or `6ghz`) makes it apply to clients on that radio only. When an access point has bands for the client's radio, only those are used, strongest first; otherwise the bands without `radio` are used. A client on a radio whose bands it falls below goes on to the fallbacks and the later steps; the plain bands are not tried. The edge flag compares a signal only with the bands of the same radio. This gives each radio its own floors, since 6 GHz usually reads weaker than 5 GHz at the same spot.
-- `penalty` on a band takes that many points off the confidence of a placement made from it (the same kind of penalty as the band edge, never below 5). It does not change which room is chosen, and it is not taken off a `sensor` or `claim` placement, which rest on hard evidence. It is useful with `min_confidence` to turn weak bands into an unknown room.
+- `penalty` on a band takes that many points off the confidence of a placement made from it (the same kind of penalty as the band edge, never below 5). It does not change which room is chosen, and it applies to every basis, a `sensor` or `claim` placement included. With `min_confidence` set, a placement whose confidence ends up below it becomes an unknown room, so a penalty turns a weak band into Unknown.
 
 ```yaml
 unifi_room_presence:

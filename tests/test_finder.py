@@ -507,7 +507,7 @@ def test_a_band_penalty_lowers_the_confidence_but_not_the_room():
     assert finder.place(ctx, "hall10", -45, "6e").confidence == 85  # that band has none
 
 
-def test_a_band_penalty_is_not_taken_off_a_sensor_placement():
+def test_a_band_penalty_applies_to_every_basis_and_min_confidence_acts_on_it():
     from dataclasses import replace
 
     ctx = replace(
@@ -518,7 +518,10 @@ def test_a_band_penalty_is_not_taken_off_a_sensor_placement():
         ),
     )
     r = finder.place(ctx, "hall10", -55, "6e")
-    assert (r.room, r.basis, r.confidence) == ("hallway", "sensor", 92)
+    assert (r.room, r.basis, r.confidence) == ("hallway", "sensor", 62)  # 92 - 30
+    strict = replace(ctx, settings=replace(ctx.settings, min_confidence=70))
+    r = finder.place(strict, "hall10", -55, "6e")
+    assert (r.room, r.basis, r.confidence) == (None, "sensor", 62)  # too weak: Unknown
 
 
 def test_a_6ghz_client_below_every_6ghz_band_gets_no_plain_band():

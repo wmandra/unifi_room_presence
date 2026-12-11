@@ -91,8 +91,7 @@ def _result(
     penalty = 0 if has_signal else PENALTY_NO_SIGNAL
     if edge and why not in ("sensor", "claim"):
         penalty += PENALTY_EDGE
-    if band_penalty and why not in ("sensor", "claim"):
-        penalty += band_penalty
+    penalty += band_penalty
     penalty += PENALTY_STALE.get(staleness, 0)
     if bypassed:
         penalty += PENALTY_GATE_BYPASSED
