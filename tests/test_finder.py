@@ -527,6 +527,36 @@ def test_a_band_penalty_applies_to_every_basis_and_min_confidence_acts_on_it():
     assert (r.room, r.basis, r.confidence) == (None, "sensor", 62)  # too weak: Unknown
 
 
+def test_an_empty_band_for_a_radio_is_unknown_for_that_radio_only():
+    from dataclasses import replace
+
+    ctx = replace(
+        make(),
+        access_points=parse_access_points(
+            {
+                "access_points": {
+                    "hall10": {
+                        "fallbacks": ["den"],
+                        "signal_bands": [
+                            {"radio": "6ghz", "min": -45, "rooms": ["den"]},
+                            {"min": -52, "rooms": ["den", "kitchen"]},
+                            {"radio": "6ghz", "min": -60, "rooms": [], "penalty": 90},
+                            {"rooms": ["kitchen", "den"]},
+                        ],
+                    }
+                }
+            }
+        ),
+        canonical=lambda name: name.strip().lower() if name else None,
+    )
+    for signal in (-54, -58):
+        r = finder.place(ctx, "hall10", signal, "6e")
+        assert (r.room, r.basis, r.confidence, r.candidates) == (None, "no_match", 0, ())
+    assert finder.place(ctx, "hall10", -48, "6e").candidates == ("den", "kitchen")
+    assert finder.place(ctx, "hall10", -62, "6e").candidates == ("kitchen", "den")  # plain catch-all
+    assert finder.place(ctx, "hall10", -54, "na").candidates == ("kitchen", "den")  # other radios
+
+
 # --- single occupancy tie breaks: 6 GHz flag and most recent change ---------
 
 
