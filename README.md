@@ -4,7 +4,7 @@ A Home Assistant integration that connects to a UniFi Network controller and giv
 
 It talks to the controller directly through [aiounifi](https://github.com/Kane610/aiounifi) and is meant to replace the core UniFi Network integration for people who use it mostly for device trackers.
 
-> **Status:** in daily use on a live UniFi Network controller. It is written against aiounifi 96 and Home Assistant 2026.10; support for Home Assistant 2026.12 is still to come. The automated tests run against stand-ins for Home Assistant, so please report anything that does not behave.
+> **Status:** in daily use on a live UniFi Network controller. It is written against aiounifi 96 and Home Assistant 2026.10 (the requirement is `aiounifi>=96`, so a newer aiounifi that Home Assistant already has installed is kept; only 96 has been tested so far); support for Home Assistant 2026.12 is still to come. The automated tests run against stand-ins for Home Assistant, so please report anything that does not behave.
 
 ## Why
 

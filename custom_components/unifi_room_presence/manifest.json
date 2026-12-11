@@ -13,7 +13,7 @@
     "aiounifi"
   ],
   "requirements": [
-    "aiounifi==96"
+    "aiounifi>=96"
   ],
   "version": "0.3.3"
 }
