@@ -157,7 +157,7 @@ unifi_room_presence:
 - A band with `rooms: []` is an empty band: no room is possible at those signals, so the answer is unknown (`no_match`, confidence 0) and nothing else is guessed. For example `- {min: -70, rooms: [kitchen]}` followed by `- {rooms: []}` makes everything weaker than -70 dBm unknown. It is different from a signal that no band reaches: that goes on to the fallbacks and the later steps. `rooms` must be written as an empty list; a missing or blank `rooms` is ignored with a warning.
 - Room order is kept, and room names are free text. A missing signal counts as the strongest band.
 - `fallbacks` are added back when nothing else is left (step 5 below).
-- `radio` on a band (`2_4ghz`, `5ghz` or `6ghz`) makes it apply to clients on that radio only. When an access point has bands for the client's radio, only those are used, strongest first; otherwise the bands without `radio` are used. A client on a radio whose bands it falls below goes on to the fallbacks and the later steps; the plain bands are not tried. The edge flag compares a signal only with the bands of the same radio. This gives each radio its own floors, since 6 GHz usually reads weaker than 5 GHz at the same spot.
+- `radio` on a band (`2_4ghz`, `5ghz` or `6ghz`) makes it apply to clients on that radio only; a band without `radio` applies to every radio. A client is checked against its radio's bands and the bands without `radio` together, strongest `min` first, and at an equal `min` the band of its radio goes first. So a radio band is only tried before a plain band when its `min` is stronger, and a client weaker than all of its radio's bands falls through to the plain bands, including the plain catch-all. An entry without `min` catches everything weaker, the radio's own before the plain one. The edge flag compares a signal with the neighbouring bands in that combined list. This gives each radio its own floors, since 6 GHz usually reads weaker than 5 GHz at the same spot.
 - `penalty` on a band takes that many points off the confidence of a placement made from it (the same kind of penalty as the band edge, never below 5). It does not change which room is chosen, and it applies to every basis, a `sensor` or `claim` placement included. With `min_confidence` set, a placement whose confidence ends up below it becomes an unknown room, so a penalty turns a weak band into Unknown.
 
 ```yaml
@@ -165,8 +165,7 @@ unifi_room_presence:
   access_points:
     master bedroom:
       signal_bands:
-        - {radio: 6ghz, min: -65, rooms: [master bedroom]}
-        - {radio: 6ghz, rooms: [master bedroom, hallway], penalty: 15}
+        - {radio: 6ghz, min: -45, rooms: [master bedroom]}
         - {min: -60, rooms: [master bedroom, bathroom]}
         - {rooms: [hallway, bathroom]}
 ```

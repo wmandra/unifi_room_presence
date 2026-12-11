@@ -159,10 +159,12 @@ def test_parse_radio_and_penalty():
     )
 
 
-def test_a_client_on_a_radio_with_bands_uses_only_those():
+def test_a_client_is_checked_against_its_radio_bands_and_the_plain_ones_together():
+    # 6 GHz bands: -50 dining room, -65 hallway; plain: -60 hallway+garage, then garage
     assert _radio_rooms("6e", -40) == ("dining room",)
-    assert _radio_rooms("6e", -55) == ("hallway",)
-    assert _radio_rooms("6e", -70) == ()  # no 6 GHz band reaches: nothing, not the plain bands
+    assert _radio_rooms("6e", -55) == ("hallway", "garage")  # plain -60 is stronger than 6 GHz -65
+    assert _radio_rooms("6e", -62) == ("hallway",)  # the 6 GHz -65 band
+    assert _radio_rooms("6e", -70) == ("garage",)  # falls through to the plain catch-all
 
 
 def test_other_radios_use_the_bands_without_a_radio():
@@ -171,13 +173,39 @@ def test_other_radios_use_the_bands_without_a_radio():
     assert _radio_rooms(None, -55) == ("hallway", "garage")
 
 
-def test_the_edge_only_looks_at_bands_of_the_same_radio():
+def test_at_an_equal_floor_the_radio_band_goes_first_and_its_catch_all_before_the_plain_one():
+    config = ap.parse_access_points(
+        {
+            "access_points": {
+                "a": {
+                    "signal_bands": [
+                        {"min": -50, "rooms": ["plain"]},
+                        {"radio": "6ghz", "min": -50, "rooms": ["six"]},
+                        {"rooms": ["plain catch-all"]},
+                        {"radio": "6ghz", "rooms": ["six catch-all"]},
+                    ]
+                }
+            }
+        }
+    )["a"]
+    assert [b.rooms for b in ap.bands_for(config, "6e")] == [
+        ("six",),
+        ("plain",),
+        ("six catch-all",),
+        ("plain catch-all",),
+    ]
+    assert [b.rooms for b in ap.bands_for(config, "na")] == [("plain",), ("plain catch-all",)]
+
+
+def test_the_edge_looks_at_the_neighbours_in_the_combined_list():
     config = ap.parse_access_points(RADIO_BLOCK)["hallway"]
+    # combined for 6e: -50 (6 GHz), -60 (plain), -65 (6 GHz), then the plain catch-all
     assert ap.match_band(config, -64, "6e").edge is True  # 1 dB above its -65 floor
-    assert ap.match_band(config, -55, "6e").edge is False  # not near -65 or -50
+    assert ap.match_band(config, -62, "6e").edge is True  # 2 dB below the plain -60 band
+    assert ap.match_band(config, -57, "6e").edge is False  # 3 dB above -60, 7 below -50
     assert ap.match_band(config, -62, "na").edge is True  # 2 dB below the plain -60 band
     assert ap.match_band(config, -50, "6e").penalty == 0
-    assert ap.match_band(config, -60, "6e").penalty == 10
+    assert ap.match_band(config, -64, "6e").penalty == 10
 
 
 def test_bad_radio_and_penalty_are_warned():

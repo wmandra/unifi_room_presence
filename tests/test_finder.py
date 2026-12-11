@@ -476,8 +476,8 @@ def _radio_ctx(**kw):
                     "signal_bands": [
                         {"min": -60, "rooms": ["kitchen"]},
                         {"rooms": ["den"]},
-                        {"radio": "6ghz", "min": -65, "rooms": ["stairs"], "penalty": 20},
-                        {"radio": "6ghz", "min": -50, "rooms": ["den"]},
+                        {"radio": "6ghz", "min": -58, "rooms": ["stairs"], "penalty": 20},
+                        {"radio": "6ghz", "min": -48, "rooms": ["den"]},
                     ]
                 }
             }
@@ -490,12 +490,15 @@ def _radio_ctx(**kw):
     )
 
 
-def test_place_uses_the_bands_of_the_clients_radio():
+def test_place_checks_the_clients_radio_bands_together_with_the_plain_ones():
     ctx = _radio_ctx()
     assert finder.place(ctx, "hall10", -55).room == "kitchen"  # no radio: plain bands
     assert finder.place(ctx, "hall10", -55, "na").room == "kitchen"
     assert finder.place(ctx, "hall10", -55, "6e").room == "stairs"
     assert finder.place(ctx, "hall10", -45, "6e").room == "den"
+    # weaker than every 6 GHz band that could take it: the plain bands, catch-all included
+    assert finder.place(ctx, "hall10", -59, "6e").room == "kitchen"
+    assert finder.place(ctx, "hall10", -70, "6e").room == "den"
 
 
 def test_a_band_penalty_lowers_the_confidence_but_not_the_room():
@@ -522,12 +525,6 @@ def test_a_band_penalty_applies_to_every_basis_and_min_confidence_acts_on_it():
     strict = replace(ctx, settings=replace(ctx.settings, min_confidence=70))
     r = finder.place(strict, "hall10", -55, "6e")
     assert (r.room, r.basis, r.confidence) == (None, "sensor", 62)  # too weak: Unknown
-
-
-def test_a_6ghz_client_below_every_6ghz_band_gets_no_plain_band():
-    ctx = _radio_ctx()
-    assert finder.place(ctx, "hall10", -80, "6e").room != "den"  # not the plain catch-all
-    assert finder.place(ctx, "hall10", -80, "na").room == "den"
 
 
 # --- single occupancy tie breaks: 6 GHz flag and most recent change ---------

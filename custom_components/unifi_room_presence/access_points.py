@@ -14,8 +14,9 @@ Pure helpers, no Home Assistant imports. The optional block looks like:
 Bands are checked strongest to weakest; the first whose ``min`` (dBm) the
 signal meets wins. An entry without ``min`` catches everything. A band can
 name a ``radio`` (``2_4ghz``, ``5ghz`` or ``6ghz``): a client on that radio
-uses only the bands of its radio when the access point has any, and the bands
-without ``radio`` otherwise. A band can also carry a ``penalty``, taken off the
+is checked against the bands of its radio and the bands without ``radio``
+together, ordered by ``min``; at an equal ``min`` the band of its radio goes
+first. A band can also carry a ``penalty``, taken off the
 confidence of a placement made from that band. A missing
 signal counts as 0 dBm, the strongest band, as the macro does. Room order is
 kept. Room names are free text. ``fallbacks`` are rooms added back when
@@ -189,16 +190,21 @@ def lookup(
 
 
 def bands_for(config: AccessPointConfig, radio: str | None) -> tuple[Band, ...]:
-    """Return the bands a client on ``radio`` is checked against.
+    """Return the bands a client on ``radio`` is checked against, strongest first.
 
-    The access point's bands for that radio when it has any, otherwise the
-    bands without a radio. ``radio`` is the controller's name (ng, na, 6e).
+    The bands without a radio and the bands for that radio, together. Bands
+    are ordered by their floor, strongest first; at an equal floor the band for
+    the radio goes first. Bands without a floor come last, the radio's own
+    before the plain one. ``radio`` is the controller's name (ng, na, 6e); an
+    unknown radio uses the bands without a radio only.
     """
-    if radio:
-        own = tuple(b for b in config.bands if b.radio == radio)
-        if own:
-            return own
-    return tuple(b for b in config.bands if b.radio is None)
+    own = [b for b in config.bands if b.radio is None or (radio and b.radio == radio)]
+    bounded = sorted(
+        (b for b in own if b.min is not None),
+        key=lambda b: (-b.min, b.radio is None),
+    )
+    catch_all = sorted((b for b in own if b.min is None), key=lambda b: b.radio is None)
+    return tuple(bounded + catch_all)
 
 
 def match_band(
