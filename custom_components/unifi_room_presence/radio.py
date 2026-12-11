@@ -10,13 +10,19 @@ Pure helpers, no Home Assistant imports. The optional block looks like:
             - kitchen: back yard
               must_be_on: false
             - dining room: front porch
+        on_6ghz:
+          overrides:
+            - master bedroom: master bedroom
+              min_signal: -65
 
 A band without a block is skipped. Within a band, an entry applies when the
 access point the client is on is in the named area (the key); the value is the
 room it gives. The room is used only while its occupancy sensor is on when the
 room has ``must_be_on`` (in the ``rooms:`` block), unless the entry sets
-``must_be_on`` itself: ``true`` forces the test, ``false`` skips it. Anything
-else on that band gets ``default``, if there is one.
+``must_be_on`` itself: ``true`` forces the test, ``false`` skips it. An entry with ``min_signal``
+applies only while the client's signal is at least that strong (-65 means -65
+dBm or stronger); without a signal, or weaker, the entry is skipped and the
+next one is tried. Anything else on that band gets ``default``, if there is one.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ CONF_RADIO = "radio"
 CONF_DEFAULT = "default"
 CONF_OVERRIDES = "overrides"
 CONF_MUST_BE_ON = "must_be_on"
+CONF_MIN_SIGNAL = "min_signal"
 
 # The controller's name for a radio, and the key of its block.
 BAND_KEYS = {"ng": "on_2_4ghz", "na": "on_5ghz", "6e": "on_6ghz"}
@@ -41,6 +48,7 @@ class ApRule:
     area: str
     room: str
     must_be_on: bool | None = None  # None: the room's own setting
+    min_signal: float | None = None  # None: any signal
 
 
 @dataclass(frozen=True)
@@ -80,6 +88,14 @@ def parse_radio(
             must_be_on = (
                 _truthy(item.pop(CONF_MUST_BE_ON)) if CONF_MUST_BE_ON in item else None
             )
+            min_signal = None
+            if CONF_MIN_SIGNAL in item:
+                raw_signal = item.pop(CONF_MIN_SIGNAL)
+                try:
+                    min_signal = float(raw_signal)
+                except (TypeError, ValueError):
+                    say(f"radio {band}: min_signal {raw_signal!r} is not a number, entry ignored")
+                    continue
             if len(item) != 1:
                 say(f"radio {band}: entry needs one 'area: room' pair, got {item!r}")
                 continue
@@ -88,7 +104,7 @@ def parse_radio(
             if not area or not room:
                 say(f"radio {band}: entry with an empty area or room ignored")
                 continue
-            entries.append(ApRule(area, room, must_be_on))
+            entries.append(ApRule(area, room, must_be_on, min_signal))
         rules[band] = BandRule(default or None, tuple(entries))
     return rules
 
@@ -98,12 +114,15 @@ def radio_room(
     radio: str | None,
     ap_area: str | None,
     *,
+    signal: float | None = None,
     canonical: Callable[[str], str | None],
     sensor_on: Callable[[str], bool],
     room_must_be_on: Callable[[str], bool] = lambda room: False,
 ) -> str | None:
     """Return the room for a connection, or None if the step does not apply.
 
+    ``signal`` is the client's signal in dBm, None if unknown: an entry with
+    ``min_signal`` is skipped without one.
     ``canonical`` returns the Home Assistant area name for a name, or None if
     there is no such area: entries naming a missing area are ignored.
     ``sensor_on`` says whether a room's occupancy sensor is on, and
@@ -116,6 +135,8 @@ def radio_room(
     for entry in rule.overrides:
         area, room = canonical(entry.area), canonical(entry.room)
         if area is None or room is None or area != here:
+            continue
+        if entry.min_signal is not None and (signal is None or signal < entry.min_signal):
             continue
         wanted = room_must_be_on(room) if entry.must_be_on is None else entry.must_be_on
         if wanted and not sensor_on(room):

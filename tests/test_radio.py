@@ -206,3 +206,68 @@ def test_entry_must_be_on_overrides_the_room_either_way():
     # true forces the test even if the room does not
     assert run(rules, "ng", "Dining Room", on=(), must=()) == "outside"
     assert run(rules, "ng", "Dining Room", on={"Front Porch"}, must=()) == "Front Porch"
+
+
+# --- min_signal ------------------------------------------------------------
+
+
+def signal_rules():
+    return radio.parse_radio(
+        {
+            "radio": {
+                "on_6ghz": {
+                    "overrides": [
+                        {"kitchen": "back yard", "min_signal": -65},
+                        {"dining room": "front porch"},
+                    ]
+                }
+            }
+        }
+    )
+
+
+def run_signal(rules, ap_area, signal):
+    return radio.radio_room(
+        rules, "6e", ap_area, signal=signal, canonical=canonical,
+        sensor_on=lambda r: False,
+    )
+
+
+def test_parse_min_signal():
+    rules = signal_rules()
+    assert rules["on_6ghz"].overrides == (
+        radio.ApRule("kitchen", "back yard", None, -65.0),
+        radio.ApRule("dining room", "front porch", None, None),
+    )
+
+
+def test_min_signal_applies_only_when_strong_enough():
+    rules = signal_rules()
+    assert run_signal(rules, "Kitchen", -50) == "Back Yard"
+    assert run_signal(rules, "Kitchen", -65) == "Back Yard"  # the limit counts
+    assert run_signal(rules, "Kitchen", -66) is None  # too weak: step skipped
+    assert run_signal(rules, "Kitchen", None) is None  # no signal: skipped
+
+
+def test_entry_without_min_signal_ignores_the_signal():
+    rules = signal_rules()
+    assert run_signal(rules, "Dining Room", -90) == "Front Porch"
+    assert run_signal(rules, "Dining Room", None) == "Front Porch"
+
+
+def test_skipped_entry_falls_to_default():
+    rules = radio.parse_radio(
+        {"radio": {"on_6ghz": {"default": "theater",
+                               "overrides": [{"kitchen": "back yard", "min_signal": -65}]}}}
+    )
+    assert run_signal(rules, "Kitchen", -80) == "theater"
+
+
+def test_bad_min_signal_is_warned_and_skipped():
+    messages = []
+    rules = radio.parse_radio(
+        {"radio": {"on_6ghz": {"overrides": [{"kitchen": "back yard", "min_signal": "strong"}]}}},
+        messages.append,
+    )
+    assert rules["on_6ghz"].overrides == ()
+    assert any("min_signal" in m for m in messages)

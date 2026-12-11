@@ -31,7 +31,7 @@ def find_room(
     find_ap: Callable[[str], tuple[str, str | None] | None],
     *,
     sighting: Any = None,
-    radio_rule: Callable[[str | None, str | None], str | None] | None = None,
+    radio_rule: Callable[[str | None, str | None, float | None], str | None] | None = None,
     placer: Callable[[str | None, float | None], RoomResult | None] | None = None,
 ) -> RoomResult:
     """Return the room of a tracker.
@@ -41,7 +41,7 @@ def find_room(
        ``room``, a ``basis`` and a ``confidence``); it trumps everything,
        including a tracker that is not home;
     1. a tracker that is not connected has no room;
-    2. the radio rules, if configured (``radio_rule(radio, ap_area)``);
+    2. the radio rules, if configured (``radio_rule(radio, ap_area, signal)``);
     3. everything from the signal bands on, if configured
        (``placer(ap_area, signal)``, see ``finder.place``; None when the AP's
        area has no configuration);
@@ -65,18 +65,18 @@ def find_room(
     if found is None:
         return RoomResult(ap_mac=ap_mac)
     ap_name, area = found
+    signal = attributes.get("signal")
+    try:
+        signal = None if signal is None else float(signal)
+    except (TypeError, ValueError):
+        signal = None
     if radio_rule is not None:
-        room = radio_rule(attributes.get("radio"), area)
+        room = radio_rule(attributes.get("radio"), area, signal)
         if room:
             return RoomResult(
                 room, ap_mac, ap_name, basis="radio", confidence=CONFIDENCE_RADIO
             )
     if placer is not None:
-        signal = attributes.get("signal")
-        try:
-            signal = None if signal is None else float(signal)
-        except (TypeError, ValueError):
-            signal = None
         placed = placer(area, signal)
         if placed is not None:
             return replace(placed, ap_mac=ap_mac, ap_name=ap_name)

@@ -67,7 +67,7 @@ def test_sighting_trumps_everything_including_not_home():
     assert result.confidence == 88
     result = room.find_room(
         "home", {"ap_mac": "11:22:33:44:55:66"}, _lookup,
-        sighting=_sighting("foyer"), radio_rule=lambda radio, area: "outside",
+        sighting=_sighting("foyer"), radio_rule=lambda radio, area, signal: "outside",
     )
     assert (result.room, result.basis, result.confidence) == ("foyer", "sighting", 99)
 
@@ -75,7 +75,7 @@ def test_sighting_trumps_everything_including_not_home():
 def test_radio_rule_is_step_two():
     seen = []
 
-    def rule(radio, area):
+    def rule(radio, area, signal):
         seen.append((radio, area))
         return "outside"
 
@@ -94,7 +94,7 @@ def test_radio_rule_is_step_two():
 
 def test_radio_rule_giving_nothing_falls_through_to_the_ap_area():
     attrs = {"ap_mac": "11:22:33:44:55:66", "radio": "na"}
-    result = room.find_room("home", attrs, _lookup, radio_rule=lambda r, a: None)
+    result = room.find_room("home", attrs, _lookup, radio_rule=lambda r, a, s: None)
     assert result.room == "Theater"
     assert result.basis is None
 
@@ -139,7 +139,7 @@ def test_placer_with_nothing_falls_back_to_ap_area():
 def test_radio_rule_beats_the_placer():
     result = room.find_room(
         "home", {"ap_mac": "11:22:33:44:55:66"}, _lookup,
-        radio_rule=lambda radio, area: "outside",
+        radio_rule=lambda radio, area, signal: "outside",
         placer=lambda area, signal: room.RoomResult("hallway"),
     )
     assert result.basis == "radio"

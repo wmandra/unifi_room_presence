@@ -326,11 +326,14 @@ class ClientRoom(_ClientLookup, SensorEntity):
         radio_rule = None
         if rules:
 
-            def radio_rule(radio: str | None, ap_area: str | None) -> str | None:
+            def radio_rule(
+                radio: str | None, ap_area: str | None, signal: float | None
+            ) -> str | None:
                 return radio_room(
                     rules,
                     radio,
                     ap_area,
+                    signal=signal,
                     canonical=self._canonical_area,
                     sensor_on=self._room_sensor_on,
                     room_must_be_on=self._room_must_be_on,

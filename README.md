@@ -127,11 +127,16 @@ unifi_room_presence:
         - kitchen: back yard
           must_be_on: false
         - dining room: front porch
+    on_6ghz:
+      overrides:
+        - master bedroom: master bedroom
+          min_signal: -65
 ```
 
 - `default` is used for any other access point on that band. It can be any text, it does not have to be an area.
 - Each override reads "access point area: room". The AP is matched by the area you assigned to its device. Both names must be Areas that exist, or the entry is ignored (a warning is logged when the configuration loads).
 - `must_be_on` on an override is optional. Left out, it uses the room's own `must_be_on` from `rooms:`; `true` always requires the room's occupancy sensor to be on, and `false` ignores the sensor for this entry. When the sensor is required and off, the band's `default` applies.
+- `min_signal` on an override is optional: the entry applies only while the client's signal is at least that strong (`-65` means -65 dBm or stronger). With a weaker signal, or none, the entry is skipped and the next entry, then the band's `default`, is tried; if none gives a room the signal bands decide. Use it so a weak 6 GHz link through an open door does not put a phone in the access point's room.
 
 ### Access points (optional)
 
