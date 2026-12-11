@@ -105,3 +105,20 @@ def test_log_manual_sightings_setting():
     warnings = []
     bad = parse_settings({"settings": {"log_manual_sightings": "yes"}}, warnings.append)
     assert bad.log_manual_sightings is False and len(warnings) == 1
+
+
+def test_changed_is_the_later_of_the_signal_and_ap_change_and_ignores_reports():
+    seen = st.ClientSeen()
+    assert seen.changed is None  # nothing seen yet
+    seen.observe(100.0, "ap1", -50)
+    assert seen.changed == 100.0  # the first report starts both
+    # The same values again: reported, but nothing changed.
+    seen.observe(160.0, "ap1", -50)
+    seen.observe(220.0, "ap1", -50)
+    assert seen.report == 220.0 and seen.changed == 100.0
+    seen.observe(280.0, "ap1", -52)  # the signal differs
+    assert seen.changed == 280.0
+    seen.observe(340.0, "ap2", -52)  # the AP differs
+    assert seen.changed == 340.0
+    seen.observe(400.0, "ap2", -52)
+    assert seen.changed == 340.0

@@ -46,6 +46,16 @@ class ClientSeen:
     _ap: Any = None
     _started: bool = False
 
+    @property
+    def changed(self) -> float | None:
+        """When the signal or the AP last differed (the later of the two), None if unknown.
+
+        Unlike ``report``, this does not move while a quiet client sends the
+        same values again, so it tells who has moved from who has not.
+        """
+        times = [t for t in (self.signal_changed, self.ap_changed) if t is not None]
+        return max(times) if times else None
+
     def reset(self, now: float, ap_mac: Any = None, signal: Any = None) -> None:
         """Start again: everything is as new as ``now`` (a client that has just connected)."""
         self.report = self.signal_changed = self.ap_changed = now

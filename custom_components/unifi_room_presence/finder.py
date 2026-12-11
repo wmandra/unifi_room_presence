@@ -58,8 +58,9 @@ class Occupant:
     # single occupancy room).
     six_ghz_capable: bool = False
     on_6ghz: bool = False
-    # When the tracker's state last changed (epoch seconds), None if unknown.
-    updated: float | None = None
+    # When the client's signal or access point last differed (epoch seconds,
+    # ClientSeen.changed), None if unknown.
+    changed: float | None = None
 
 
 @dataclass
@@ -89,7 +90,7 @@ class Context:
     # This client, for the single occupancy tie breaks (see Occupant).
     six_ghz_capable: bool = False
     on_6ghz: bool = False
-    updated: float | None = None
+    changed: float | None = None
 
 
 def _result(
@@ -171,8 +172,9 @@ def place(
         one already inside, then (on the same access point) the weaker signal.
         When that is still equal: a client that has been seen on 6 GHz and is
         not on 6 GHz now wins (it has left the 6 GHz cells, so it is more
-        likely in a room they do not cover); then the one whose tracker changed
-        most recently; and last the person's name, so the answer is stable.
+        likely in a room they do not cover); then the one whose signal or access
+        point changed most recently (the likelier mover; a phone that sends the
+        same values again has not moved); and last the person's name, so the answer is stable.
         """
         cfg = rooms.get(room)
         if cfg is None or not cfg.single_occupancy:
@@ -209,11 +211,11 @@ def place(
                     if theirs_off_6:
                         held = True
                 elif (
-                    ctx.updated is not None
-                    and other.updated is not None
-                    and ctx.updated != other.updated
+                    ctx.changed is not None
+                    and other.changed is not None
+                    and ctx.changed != other.changed
                 ):
-                    if other.updated > ctx.updated:
+                    if other.changed > ctx.changed:
                         held = True
                 elif other.person < who:
                     held = True

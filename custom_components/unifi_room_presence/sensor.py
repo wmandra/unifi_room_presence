@@ -278,6 +278,12 @@ class ClientRoom(_ClientLookup, SensorEntity):
         state = self.hass.states.get(entity_id)
         return state.state if state else None
 
+    def _changed(self, mac: str | None) -> float | None:
+        """Return when the client's signal or AP last differed (staleness.py), if known."""
+        tracker = self.hub.trackers.get(mac) if mac else None
+        seen = getattr(tracker, "seen", None)
+        return seen.changed if seen is not None else None
+
     def _inside(self, room: str) -> list[Occupant]:
         """Return who is in a room (from its People sensor) and where they are on the network."""
         area = ar.async_get(self.hass).async_get_area_by_name(room)
@@ -313,7 +319,7 @@ class ClientRoom(_ClientLookup, SensorEntity):
                     signal,
                     six_ghz_capable=bool(attrs.get("six_ghz_capable")),
                     on_6ghz=attrs.get("radio") == "6e",
-                    updated=tracker.last_updated.timestamp() if tracker is not None else None,
+                    changed=self._changed(attrs.get("mac")),
                 )
             )
         return inside
@@ -374,7 +380,7 @@ class ClientRoom(_ClientLookup, SensorEntity):
             hint_rooms=hints,
             six_ghz_capable=bool(state and state.attributes.get("six_ghz_capable")),
             on_6ghz=bool(state and state.attributes.get("radio") == "6e"),
-            updated=state.last_updated.timestamp() if state else None,
+            changed=self._changed(self.mac),
         )
 
         radio = (state.attributes if state else {}).get("radio")
