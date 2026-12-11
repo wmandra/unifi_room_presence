@@ -247,6 +247,10 @@ def test_tracker_attributes_and_home_state():
     assert attrs["ap_mac"] == "11:22:33:44:55:66"
     assert attrs["staleness"] == "ok"
     assert attrs["_is_guest_by_uap"] is False
+    assert "powersave_enabled" not in attrs  # only when the controller reports it
+    raw["powersave_enabled"] = True
+    assert tracker.extra_state_attributes["powersave_enabled"] is True
+    del raw["powersave_enabled"]
     assert tracker.ip_address == "10.0.0.5"
 
     # Linked to a person: not a guest.

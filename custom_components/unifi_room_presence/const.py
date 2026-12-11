@@ -67,6 +67,7 @@ CLIENT_CONNECTED_ATTRIBUTES = (
     "is_11r",
     "is_guest",
     "_is_guest_by_uap",
+    "powersave_enabled",
     "qos_policy_applied",
     "radio",
     "radio_proto",
