@@ -54,6 +54,12 @@ class Occupant:
     person: str
     ap_area: str | None = None
     signal: float | None = None
+    # The tracker has been seen on 6 GHz, and is on 6 GHz now (tie break for a
+    # single occupancy room).
+    six_ghz_capable: bool = False
+    on_6ghz: bool = False
+    # When the tracker's state last changed (epoch seconds), None if unknown.
+    updated: float | None = None
 
 
 @dataclass
@@ -80,6 +86,10 @@ class Context:
     staleness: str = "ok"                # staleness.py: ok, stale update, stale signal, stale ap
     # Rooms of the person's sightings, best first (the hint step, 5).
     hint_rooms: Sequence[str] = ()
+    # This client, for the single occupancy tie breaks (see Occupant).
+    six_ghz_capable: bool = False
+    on_6ghz: bool = False
+    updated: float | None = None
 
 
 def _result(
@@ -158,7 +168,11 @@ def place(
         """Return True when someone else holds this single occupancy room.
 
         The person on the access point listed in ``ap_priority`` wins, then the
-        one already inside, then the stronger signal.
+        one already inside, then (on the same access point) the weaker signal.
+        When that is still equal: a client that has been seen on 6 GHz and is
+        not on 6 GHz now wins (it has left the 6 GHz cells, so it is more
+        likely in a room they do not cover); then the one whose tracker changed
+        most recently; and last the person's name, so the answer is stable.
         """
         cfg = rooms.get(room)
         if cfg is None or not cfg.single_occupancy:
@@ -185,10 +199,23 @@ def place(
                 held = True
             else:
                 other_sig = int(other.signal) if other.signal is not None else 0
-                same_ap = _key(other.ap_area) == ap_key
-                if (same_ap and (other_sig < sig or (other_sig == sig and other.person < who))) or (
-                    not same_ap and other.person < who
+                if _key(other.ap_area) == ap_key and other_sig != sig:
+                    if other_sig < sig:
+                        held = True
+                    continue
+                mine_off_6 = ctx.six_ghz_capable and not ctx.on_6ghz
+                theirs_off_6 = other.six_ghz_capable and not other.on_6ghz
+                if mine_off_6 != theirs_off_6:
+                    if theirs_off_6:
+                        held = True
+                elif (
+                    ctx.updated is not None
+                    and other.updated is not None
+                    and ctx.updated != other.updated
                 ):
+                    if other.updated > ctx.updated:
+                        held = True
+                elif other.person < who:
                     held = True
         return held
 

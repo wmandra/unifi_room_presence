@@ -259,6 +259,39 @@ def test_tracker_attributes_and_home_state():
     assert tracker.is_connected is False
 
 
+def test_tracker_learns_6ghz_capability_from_the_first_6ghz_update():
+    import time
+    from datetime import datetime
+
+    tracker_mod = _load("device_tracker")
+    mac = "aa:bb:cc:dd:ee:ff"
+    raw = {
+        "mac": mac, "is_wired": False, "essid": "Home", "radio": "na",
+        "ap_mac": "11:22:33:44:55:66", "signal": -50, "last_seen": time.time(),
+        "hostname": "iPhone",
+    }
+    hub = _make_hub(clients={mac: _fake_client(raw)})
+    hub.hass = SimpleNamespace(states=_FakeStates([]), data={})
+    tracker = tracker_mod.ClientTracker(hub, mac)
+    tracker.entity_id = "device_tracker.bill_phone"
+    tracker.hass = hub.hass
+    tracker_mod.dt_util = SimpleNamespace(now=lambda: datetime(2026, 12, 10, 12, 0))
+
+    tracker._recompute()
+    assert tracker.six_ghz_capable is False  # the default
+    assert tracker.extra_state_attributes["six_ghz_capable"] is False
+
+    raw["radio"] = "6e"
+    tracker._recompute()
+    assert tracker.six_ghz_capable is True
+    assert tracker.extra_state_attributes["six_ghz_capable"] is True
+
+    # Once seen, it stays, whatever the radio is now.
+    raw["radio"] = "na"
+    tracker._recompute()
+    assert tracker.six_ghz_capable is True
+
+
 def test_tracker_registry_default_follows_option():
     tracker_mod = _load("device_tracker")
     mac = "aa:bb:cc:dd:ee:ff"

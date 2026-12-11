@@ -305,7 +305,17 @@ class ClientRoom(_ClientLookup, SensorEntity):
                     signal = float(tracker.attributes.get("signal"))
                 except (TypeError, ValueError):
                     signal = None
-            inside.append(Occupant(person, ap_area, signal))
+            attrs = tracker.attributes if tracker is not None else {}
+            inside.append(
+                Occupant(
+                    person,
+                    ap_area,
+                    signal,
+                    six_ghz_capable=bool(attrs.get("six_ghz_capable")),
+                    on_6ghz=attrs.get("radio") == "6e",
+                    updated=tracker.last_updated.timestamp() if tracker is not None else None,
+                )
+            )
         return inside
 
     @callback
@@ -362,6 +372,9 @@ class ClientRoom(_ClientLookup, SensorEntity):
             current_age=(now - self._room_since) if self._room_since else None,
             staleness=stale,
             hint_rooms=hints,
+            six_ghz_capable=bool(state and state.attributes.get("six_ghz_capable")),
+            on_6ghz=bool(state and state.attributes.get("radio") == "6e"),
+            updated=state.last_updated.timestamp() if state else None,
         )
 
         radio = (state.attributes if state else {}).get("radio")

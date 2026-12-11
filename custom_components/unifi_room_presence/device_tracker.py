@@ -97,6 +97,9 @@ class ClientTracker(ScannerEntity):
         self.hub = hub
         self.mac = mac
         self._connected = False
+        # Set by the first update that shows the client on 6 GHz and kept until
+        # Home Assistant restarts; a tie break for single occupancy rooms.
+        self.six_ghz_capable = False
         self._cancel_timer: CALLBACK_TYPE | None = None
         self._last_summary: tuple[bool, bool] | None = None
         # When the controller last reported this client and when its signal and
@@ -196,6 +199,7 @@ class ClientTracker(ScannerEntity):
         attributes = {key: raw[key] for key in names if key in raw}
         attributes.setdefault("mac", self.mac)
         attributes["guest"] = self.is_guest
+        attributes["six_ghz_capable"] = self.six_ghz_capable
         if self._connected:
             self._staleness = self._current_staleness()
             attributes["staleness"] = self._staleness
@@ -299,6 +303,8 @@ class ClientTracker(ScannerEntity):
                     self.hass, remaining + 1, self._timer_fired
                 )
         self._connected = connected
+        if connected and client is not None and client.raw.get("radio") == "6e":
+            self.six_ghz_capable = True
 
     @callback
     def _timer_fired(self, now: datetime) -> None:

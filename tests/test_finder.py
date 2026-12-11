@@ -528,3 +528,57 @@ def test_a_6ghz_client_below_every_6ghz_band_gets_no_plain_band():
     ctx = _radio_ctx()
     assert finder.place(ctx, "hall10", -80, "6e").room != "den"  # not the plain catch-all
     assert finder.place(ctx, "hall10", -80, "na").room == "den"
+
+
+# --- single occupancy tie breaks: 6 GHz flag and most recent update ---------
+
+
+def _bathroom(other, **kw):
+    """Me and ``other`` on the same AP at the same signal, both inside the bathroom."""
+    me = finder.Occupant("person.me", "hallway", -45)
+    return place(
+        "hallway", -45, on={"bathroom"}, person="person.me",
+        inside={"bathroom": [me, other]}, **kw,
+    )
+
+
+def _holds(result):
+    return result.room == "bathroom"
+
+
+def test_equal_claims_end_with_the_person_name():
+    assert not _holds(_bathroom(finder.Occupant("person.aa", "hallway", -45)))  # sorts first
+    assert _holds(_bathroom(finder.Occupant("person.zz", "hallway", -45)))
+
+
+def test_a_6ghz_client_now_off_6ghz_wins_an_equal_claim():
+    me_flag = dict(six_ghz_capable=True, on_6ghz=False)
+    first = finder.Occupant("person.aa", "hallway", -45)  # wins on the name alone
+    assert _holds(_bathroom(first, **me_flag))
+    theirs = finder.Occupant("person.zz", "hallway", -45, six_ghz_capable=True, on_6ghz=False)
+    assert not _holds(_bathroom(theirs))  # they win although the name says me
+    # Not on 6 GHz means off it now: a capable phone still on 6 GHz does not count.
+    assert not _holds(_bathroom(first, six_ghz_capable=True, on_6ghz=True))
+    never = finder.Occupant("person.zz", "hallway", -45, six_ghz_capable=False, on_6ghz=False)
+    assert _holds(_bathroom(never))  # neither flagged: the name decides (zz sorts last)
+
+
+def test_both_flagged_goes_on_to_the_most_recent_update():
+    both = dict(six_ghz_capable=True, on_6ghz=False)
+    theirs = finder.Occupant("person.zz", "hallway", -45, updated=200.0, **both)
+    assert not _holds(_bathroom(theirs, updated=100.0, **both))  # they changed later
+    assert _holds(_bathroom(theirs, updated=300.0, **both))  # I changed later
+
+
+def test_the_most_recent_update_beats_the_name_and_a_missing_time_falls_to_the_name():
+    first = finder.Occupant("person.aa", "hallway", -45, updated=100.0)
+    assert _holds(_bathroom(first, updated=200.0))  # newer than aa, so mine
+    assert not _holds(_bathroom(first, updated=None))  # unknown: the name (aa first)
+    equal = finder.Occupant("person.aa", "hallway", -45, updated=100.0)
+    assert not _holds(_bathroom(equal, updated=100.0))  # same time: the name
+
+
+def test_the_signal_still_comes_before_the_flag():
+    # The weaker signal blocks me even though I am flagged and newer.
+    weaker = finder.Occupant("person.zz", "hallway", -50, updated=1.0)
+    assert not _holds(_bathroom(weaker, six_ghz_capable=True, on_6ghz=False, updated=999.0))
