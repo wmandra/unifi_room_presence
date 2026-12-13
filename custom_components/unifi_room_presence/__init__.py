@@ -41,6 +41,7 @@ from .client_entities import (
 from .const import (
     CONF_SITE,
     DATA_ACCESS_POINTS,
+    DATA_JUST_LOADED,
     DATA_PEOPLE,
     DATA_RADIO,
     DATA_ROOMS,
@@ -242,6 +243,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data[DATA_SIGHTINGS] = SightingStore()
     hass.data[DATA_SIGHTING_CONFIG] = parse_sightings(None)
     _load_config(hass, config.get(DOMAIN))
+    hass.data[DATA_JUST_LOADED] = True
 
     async def _reload(call: ServiceCall) -> None:
         conf = await async_integration_yaml_config(hass, DOMAIN)
@@ -296,10 +298,37 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+async def _async_start_fresh(hass: HomeAssistant) -> None:
+    """Read the YAML block again and forget what was held in memory.
+
+    Reloading the integration from the UI has to behave like a start of Home
+    Assistant: the configuration is read from the file again and the sightings
+    are dropped (the per-client timestamps and rooms live in the Hub and the
+    entities, which are new). The first setup after ``async_setup`` has just
+    done this, so it is skipped. An invalid file keeps the configuration that
+    is loaded and is reported in the log.
+    """
+    if hass.data.pop(DATA_JUST_LOADED, False):
+        return
+    hass.data[DATA_SIGHTINGS] = SightingStore()
+    try:
+        conf = await async_integration_yaml_config(hass, DOMAIN)
+    except HomeAssistantError as err:
+        _LOGGER.error("Keeping the loaded configuration: %s", err)
+        return
+    if conf is None:
+        _LOGGER.error(
+            "The %s configuration is not valid, keeping the loaded one", DOMAIN
+        )
+        return
+    _load_config(hass, conf.get(DOMAIN))
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: UnifiRoomPresenceConfigEntry
 ) -> bool:
     """Set up a controller from a config entry."""
+    await _async_start_fresh(hass)
     try:
         api = await async_create_api(
             hass,

@@ -46,7 +46,7 @@ unifi_room_presence:
       night_avoid: [foyer]
 ```
 
-Plain text is fine for room names, no quotes needed. After editing, run the action `unifi_room_presence.reload` to re-read the block without a restart. A person without a block gets no bedroom and empty lists.
+Plain text is fine for room names, no quotes needed. After editing, run the action `unifi_room_presence.reload` to re-read the block without a restart. Reloading the integration from the UI does the same and also forgets the sightings, so it behaves like a start of Home Assistant. A person without a block gets no bedroom and empty lists.
 
 ### Rooms (optional)
 
