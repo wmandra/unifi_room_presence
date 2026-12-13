@@ -11,6 +11,13 @@
         stale_ap_after: 0
         stale_night_factor: 4
         max_stale_signal: 0
+        throttle_steps:
+          - {after: 60, every: 30}
+          - {after: 300, every: 120}
+          - {after: 900, every: 600}
+        throttle_max: 300
+        throttle_power_save_factor: 2
+        throttle_signal_delta: 3
 """
 
 from __future__ import annotations
@@ -33,6 +40,10 @@ CONF_STALE_SIGNAL_AFTER = "stale_signal_after"
 CONF_STALE_AP_AFTER = "stale_ap_after"
 CONF_STALE_NIGHT_FACTOR = "stale_night_factor"
 CONF_MAX_STALE_SIGNAL = "max_stale_signal"
+CONF_THROTTLE_STEPS = "throttle_steps"
+CONF_THROTTLE_MAX = "throttle_max"
+CONF_THROTTLE_POWER_SAVE_FACTOR = "throttle_power_save_factor"
+CONF_THROTTLE_SIGNAL_DELTA = "throttle_signal_delta"
 CONF_LOG_MANUAL_SIGHTINGS = "log_manual_sightings"
 CONF_SCHEMA_VERSION = "schema_version"
 
@@ -43,6 +54,10 @@ SCHEMA_VERSION = 1
 
 DEFAULT_NIGHT_FROM = time(21, 0, 0)
 DEFAULT_NIGHT_TO = time(5, 0, 0)
+
+# The finder runs less often for a client whose signal, access point and radio
+# have not changed: (after, every) in seconds, see throttle.py.
+DEFAULT_THROTTLE_STEPS: tuple[tuple[float, float], ...] = ((60.0, 30.0), (300.0, 120.0), (900.0, 600.0))
 
 
 @dataclass(frozen=True)
@@ -61,6 +76,11 @@ class Settings:
     stale_ap_after: float = 0.0
     stale_night_factor: float = 4.0
     max_stale_signal: float = 0.0
+    # Throttle (throttle.py). No steps turns it off; a max of 0 is no cap.
+    throttle_steps: tuple[tuple[float, float], ...] = DEFAULT_THROTTLE_STEPS
+    throttle_max: float = 300.0
+    throttle_power_save_factor: float = 2.0
+    throttle_signal_delta: float = 3.0
     # Log every manual sighting next to what the room finder alone answered.
     log_manual_sightings: bool = False
 
@@ -96,6 +116,33 @@ def _factor(
         say(f"settings: {key} {value!r} is not a number of 1 or more, using {default:g}")
         return default
     return float(value)
+
+
+def _steps(
+    raw: Mapping[str, Any], key: str, default: tuple[tuple[float, float], ...],
+    say: Callable[[str], None],
+) -> tuple[tuple[float, float], ...]:
+    """Read ``[{after: seconds, every: seconds}, ...]``, sorted by ``after``."""
+    if key not in raw:
+        return default
+    value = raw[key]
+    if value is None or value is False or value == []:
+        return ()
+    if not isinstance(value, list):
+        say(f"settings: {key} {value!r} is not a list, using the default")
+        return default
+    steps: list[tuple[float, float]] = []
+    for item in value:
+        try:
+            after, every = float(item["after"]), float(item["every"])
+        except (TypeError, KeyError, ValueError):
+            say(f"settings: {key} entry {item!r} needs after and every in seconds, ignored")
+            continue
+        if after < 0 or every <= 0:
+            say(f"settings: {key} entry {item!r} needs after 0 or more and every above 0, ignored")
+            continue
+        steps.append((after, every))
+    return tuple(sorted(steps))
 
 
 def _flag(
@@ -146,7 +193,8 @@ def parse_settings(
         CONF_NIGHT, CONF_GATE_MARGIN, CONF_GATE_TRAP_AFTER, CONF_LOITER_HOLD,
         CONF_MIN_CONFIDENCE, CONF_SCHEMA_VERSION, CONF_STALE_UPDATE_AFTER,
         CONF_STALE_SIGNAL_AFTER, CONF_STALE_AP_AFTER, CONF_STALE_NIGHT_FACTOR,
-        CONF_MAX_STALE_SIGNAL, CONF_LOG_MANUAL_SIGHTINGS,
+        CONF_MAX_STALE_SIGNAL, CONF_LOG_MANUAL_SIGHTINGS, CONF_THROTTLE_STEPS,
+        CONF_THROTTLE_MAX, CONF_THROTTLE_POWER_SAVE_FACTOR, CONF_THROTTLE_SIGNAL_DELTA,
     }:
         say(f"settings: unknown option {key!r} ignored")
     night = raw.get(CONF_NIGHT) or {}
@@ -165,6 +213,10 @@ def parse_settings(
         stale_ap_after=_seconds(raw, CONF_STALE_AP_AFTER, 0.0, say),
         stale_night_factor=_factor(raw, CONF_STALE_NIGHT_FACTOR, 4.0, say),
         max_stale_signal=_seconds(raw, CONF_MAX_STALE_SIGNAL, 0.0, say),
+        throttle_steps=_steps(raw, CONF_THROTTLE_STEPS, DEFAULT_THROTTLE_STEPS, say),
+        throttle_max=_seconds(raw, CONF_THROTTLE_MAX, 300.0, say),
+        throttle_power_save_factor=_factor(raw, CONF_THROTTLE_POWER_SAVE_FACTOR, 2.0, say),
+        throttle_signal_delta=_seconds(raw, CONF_THROTTLE_SIGNAL_DELTA, 3.0, say),
         log_manual_sightings=_flag(raw, CONF_LOG_MANUAL_SIGHTINGS, False, say),
     )
 

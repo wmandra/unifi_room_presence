@@ -609,3 +609,22 @@ def test_the_signal_still_comes_before_the_flag():
     # The weaker signal blocks me even though I am flagged and newer.
     weaker = finder.Occupant("person.zz", "hallway", -50, changed=1.0)
     assert not _holds(_bathroom(weaker, six_ghz_capable=True, on_6ghz=False, changed=999.0))
+
+
+def test_a_probe_keeps_a_room_while_its_evidence_stands_and_drops_it_when_gone():
+    # must_be_on: bathroom needs its sensor
+    r = finder.place(make(on={"bathroom"}), "hallway", -45, probe="bathroom")
+    assert (r.room, r.basis) == ("bathroom", "probe")
+    r = finder.place(make(), "hallway", -45, probe="bathroom")
+    assert r.room is None
+    # a room that is not must_be_on or single occupancy always stands
+    assert finder.place(make(), "hallway", -45, probe="master bedroom").room == "master bedroom"
+
+
+def test_a_probe_drops_a_single_occupancy_room_someone_else_holds():
+    other = finder.Occupant("person.other", "hallway", -40.0)
+    ctx = make(on={"bathroom"}, inside={"bathroom": [other]}, person="person.me")
+    assert finder.place(ctx, "hallway", -45, probe="bathroom").room is None
+    me = finder.Occupant("person.me", "hallway", -45.0)
+    ctx = make(on={"bathroom"}, inside={"bathroom": [me]}, person="person.me")
+    assert finder.place(ctx, "hallway", -45, probe="bathroom").room == "bathroom"

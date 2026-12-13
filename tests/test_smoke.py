@@ -1473,3 +1473,124 @@ def test_a_client_device_is_removable_only_without_an_enabled_tracker():
         assert not ce.client_device_removable(other, set())
     finally:
         ce.CONNECTION_NETWORK_MAC = original
+
+
+def test_throttle_keeps_the_room_between_runs_and_runs_when_due():
+    """A quiet client is not re-evaluated on every trigger (throttle.py, sensor.py)."""
+    import time as _time
+    from datetime import datetime
+
+    sensor_mod = _load("sensor")
+    rooms_mod = _load("rooms")
+    ap_mod = _load("access_points")
+    settings_mod = _load("settings")
+    people_mod = _load("people")
+    sightings_mod = _load("sightings")
+    block = {
+        "rooms": {
+            "hallway": {"occupancy_sensor": "binary_sensor.hall", "must_be_on": True},
+            "den": {},
+        },
+        "access_points": {
+            "hallway": {"signal_bands": [{"min": -50, "rooms": ["hallway", "den"]}, {"rooms": ["den"]}]},
+        },
+    }
+    mac = "aa:bb:cc:dd:ee:ff"
+
+    class State:
+        def __init__(self, state, attributes=None):
+            self.state, self.attributes = state, attributes or {}
+            self.last_changed = datetime.fromtimestamp(_time.time() - 100)
+            self.last_updated = datetime.fromtimestamp(_time.time() - 1)
+
+    states = {
+        "device_tracker.alice": State("home", {"ap_mac": "11:22", "signal": -45, "radio": "na"}),
+        "binary_sensor.hall": State("off"),
+    }
+
+    class FakeStates:
+        def get(self, entity_id):
+            return states.get(entity_id)
+
+        def async_all(self, domain=None):
+            return []
+
+    class FakeAreas:
+        def async_get_area_by_name(self, name):
+            return SimpleNamespace(name=name.title(), id=name) if name else None
+
+    later = []
+    saved = (sensor_mod.ar, sensor_mod.dt_util, sensor_mod.async_call_later)
+    sensor_mod.ar = SimpleNamespace(async_get=lambda hass: FakeAreas())
+    sensor_mod.dt_util = SimpleNamespace(now=lambda: datetime(2026, 12, 7, 12, 0))
+    sensor_mod.async_call_later = lambda hass, delay, cb: later.append(delay) or (lambda: None)
+    try:
+        hub = _make_hub()
+        room = sensor_mod.ClientRoom(hub, mac)
+        room.hass = SimpleNamespace(
+            states=FakeStates(),
+            data={
+                sensor_mod.DATA_PEOPLE: people_mod.parse_people({}),
+                sensor_mod.DATA_SIGHTINGS: sightings_mod.SightingStore(),
+                sensor_mod.DATA_ROOMS: rooms_mod.parse_rooms(block),
+                sensor_mod.DATA_SETTINGS: settings_mod.parse_settings(block),
+                sensor_mod.DATA_ACCESS_POINTS: ap_mod.parse_access_points(block),
+            },
+        )
+        room._tracker_entity_id = lambda: "device_tracker.alice"
+        room._find_ap = lambda ap_mac: ("UAP-Hall", "Hallway")
+        room.async_write_ha_state = lambda: None
+        hub.person_for = lambda tracker_id: None
+        now = _time.time()
+        seen = sensor_mod.staleness.ClientSeen()
+        seen.reset(now - 200, "11:22", -45, "na")  # nothing has moved for 200 s
+        hub.trackers = {mac: SimpleNamespace(seen=seen, entity_id="device_tracker.alice")}
+
+        # The hallway sensor is off: den. The first run.
+        room._on_change()
+        assert room.native_value == "den"
+        # Someone else's walk turns the hallway sensor on. The client has not
+        # moved for 200 s (interval 30 s) and ran 5 s ago: the room is kept.
+        states["binary_sensor.hall"] = State("on")
+        room._last_run = now - 5
+        room._throttled()
+        assert room.native_value == "den"
+        assert later and 24 < later[-1] < 26.5  # one run put off to 30 s after the last
+        # When the interval is up, the finder runs and sees the sensor.
+        room._last_run = now - 40
+        room._throttled()
+        assert room.native_value == "hallway"
+        # A new signal value (moved) runs it at once, whatever the interval.
+        states["binary_sensor.hall"] = State("off")
+        room._last_run = now - 1
+        seen.observe(now, "11:22", -60, radio="na", delta=3)
+        room._on_tracker()
+        assert room.native_value == "den"
+        # The same values again: just moved, so every trigger still runs it
+        # (the throttle starts after the first step, 60 s).
+        states["binary_sensor.hall"] = State("on")
+        seen.observe(now + 1, "11:22", -60, radio="na", delta=3)
+        room._on_tracker()
+        assert room.native_value == "hallway"
+        # Lost evidence: held in the hallway, its sensor goes off. A fresh
+        # signal runs the finder; a stale one leaves the client unknown.
+        seen.moved = now - 200
+        room._moved_mark = seen.moved
+        room._last_run = now - 40
+        room._throttled()
+        assert room.native_value == "hallway"
+        states["binary_sensor.hall"] = State("off")
+        room._last_run = now - 1
+        room._throttled()
+        assert room.native_value == "den"
+        states["binary_sensor.hall"] = State("on")
+        room._last_run = now - 40
+        room._throttled()
+        assert room.native_value == "hallway"
+        states["binary_sensor.hall"] = State("off")
+        seen.signal_changed = now - 400  # stale signal
+        room._last_run = now - 1
+        room._throttled()
+        assert room.native_value is None and room._result.basis == "stale"
+    finally:
+        sensor_mod.ar, sensor_mod.dt_util, sensor_mod.async_call_later = saved

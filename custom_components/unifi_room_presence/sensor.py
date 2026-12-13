@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -23,7 +24,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -52,6 +53,7 @@ from .distance import Distance, estimate
 from .hub import Hub
 from .finder import Context, Occupant, place
 from .occupants import Observation, occupants, winners
+from .throttle import interval as throttle_interval
 from .people import PersonConfig
 from .radio import radio_room
 from .room_people import (
@@ -220,6 +222,11 @@ class ClientRoom(_ClientLookup, SensorEntity):
         self._sighting: Any = None
         self._hints: tuple[str, ...] = ()
         self._room_since: float | None = None
+        # The throttle (throttle.py): when the finder last ran, the tracker's
+        # ``moved`` time then, and the timer of a run that was put off.
+        self._last_run: float | None = None
+        self._moved_mark: float | None = None
+        self._pending: Callable[[], None] | None = None
 
     @property
     def available(self) -> bool:
@@ -324,8 +331,14 @@ class ClientRoom(_ClientLookup, SensorEntity):
         return inside
 
     @callback
-    def _refresh(self) -> bool:
-        """Look everything up again; return True if anything changed."""
+    def _refresh(self, held_only: bool = False) -> bool:
+        """Look everything up again; return True if anything changed.
+
+        With ``held_only`` (the finder is not due, see the throttle) the room
+        the client is in stays unless its evidence is gone (``finder.place``
+        with ``probe``); with the signal stale too, the client is then
+        unknown, and otherwise the finder runs after all.
+        """
         tracker_id = self._tracker_entity_id()
         state = self.hass.states.get(tracker_id) if tracker_id else None
         person = self.hub.person_for(tracker_id)
@@ -392,6 +405,12 @@ class ClientRoom(_ClientLookup, SensorEntity):
                 # current room, so no gate holds anyone). A sighting, a client
                 # that is not home and a radio rule are answered before this.
                 return RoomResult(basis=BASIS_STALE)
+            if held_only and self._result.room:
+                kept = place(context, ap_area, signal, radio, probe=self._result.room)
+                if kept is not None and kept.room:
+                    return self._result
+                if stale in (staleness.STALE_UPDATE, staleness.STALE_SIGNAL):
+                    return RoomResult(basis=BASIS_STALE)
             return place(context, ap_area, signal, radio)
 
         result = find_room(
@@ -448,13 +467,75 @@ class ClientRoom(_ClientLookup, SensorEntity):
             self._room_since = now
         self._result, self._person, self._config = result, person, config
         self._sighting, self._hints = sighting, hints
+        if not held_only:
+            self._last_run = now
+            self._moved_mark = seen.moved if seen is not None else None
         return changed
 
     @callback
     def _on_change(self, *_: Any) -> None:
-        """Something the lookup depends on changed."""
+        """Something the lookup depends on changed: run the finder now."""
+        self._cancel_pending()
         if self._refresh():
             self.async_write_ha_state()
+
+    @callback
+    def _cancel_pending(self) -> None:
+        if self._pending is not None:
+            self._pending()
+            self._pending = None
+
+    @callback
+    def _on_tracker(self, *_: Any) -> None:
+        """The tracker was updated: a new AP, radio or signal runs the finder now."""
+        tracker = self.hub.trackers.get(self.mac)
+        seen = getattr(tracker, "seen", None)
+        if seen is None or seen.moved != self._moved_mark:
+            self._on_change()
+        else:
+            self._throttled()
+
+    @callback
+    def _on_throttled(self, *_: Any) -> None:
+        """A room input, a People sensor or the timer changed: run the finder if it is due."""
+        self._throttled()
+
+    @callback
+    def _throttle_wait(self, now: float) -> float:
+        """Return the seconds until the finder is due for this client, 0 if it is."""
+        if self._last_run is None or not self._result.room:
+            return 0.0
+        tracker = self.hub.trackers.get(self.mac)
+        seen = getattr(tracker, "seen", None)
+        if seen is None or seen.moved is None:
+            return 0.0
+        state = self.hass.states.get(tracker.entity_id) if tracker else None
+        settings = self.hass.data.get(DATA_SETTINGS) or Settings()
+        every = throttle_interval(
+            now - seen.moved,
+            settings,
+            settings.is_night(dt_util.now().time()),
+            bool(state and state.attributes.get("powersave_enabled")),
+        )
+        return max(0.0, self._last_run + every - now)
+
+    @callback
+    def _throttled(self) -> None:
+        """Run the finder when it is due; otherwise keep the room and run it later."""
+        now = time.time()
+        wait = self._throttle_wait(now)
+        if wait <= 0:
+            self._on_change()
+            return
+        if self._pending is None:
+            self._pending = async_call_later(self.hass, wait + 0.5, self._pending_fired)
+        if self._refresh(held_only=True):
+            self.async_write_ha_state()
+
+    @callback
+    def _pending_fired(self, _now: Any) -> None:
+        self._pending = None
+        self._on_change()
 
     @callback
     def _is_input(self, event_data: Any) -> bool:
@@ -473,8 +554,12 @@ class ClientRoom(_ClientLookup, SensorEntity):
 
     async def async_added_to_hass(self) -> None:
         """Follow the tracker, the person links, the configuration and the areas."""
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, self.hub.signal_client(self.mac), self._on_tracker
+            )
+        )
         for signal in (
-            self.hub.signal_client(self.mac),
             self.hub.signal_guests,
             self.hub.signal_config,
             SIGNAL_SIGHTING,
@@ -482,20 +567,21 @@ class ClientRoom(_ClientLookup, SensorEntity):
             self.async_on_remove(
                 async_dispatcher_connect(self.hass, signal, self._on_change)
             )
+        self.async_on_remove(self._cancel_pending)
         for event in (dr.EVENT_DEVICE_REGISTRY_UPDATED, ar.EVENT_AREA_REGISTRY_UPDATED):
             self.async_on_remove(self.hass.bus.async_listen(event, self._on_change))
         # Occupancy sensors, hints, the special purpose switches, and who is in
         # a room can all change the answer.
         self.async_on_remove(
             self.hass.bus.async_listen(
-                EVENT_STATE_CHANGED, self._on_change, event_filter=self._is_input
+                EVENT_STATE_CHANGED, self._on_throttled, event_filter=self._is_input
             )
         )
         # Some answers depend on time alone: a gate closing, a loiter running
         # out, a trap release, the start of night.
         self.async_on_remove(
             async_track_time_interval(
-                self.hass, self._on_change, timedelta(seconds=10)
+                self.hass, self._on_throttled, timedelta(seconds=10)
             )
         )
         self._refresh()

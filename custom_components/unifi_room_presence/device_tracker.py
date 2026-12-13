@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import time
 from typing import Any
 
@@ -203,6 +203,15 @@ class ClientTracker(ScannerEntity):
         if self._connected:
             self._staleness = self._current_staleness()
             attributes["staleness"] = self._staleness
+            # When each last differed: a time stamp changes only then, an age
+            # would rewrite the state every second.
+            for key, when in (
+                ("signal_changed", self.seen.signal_changed),
+                ("ap_changed", self.seen.ap_changed),
+                ("radio_changed", self.seen.radio_changed),
+            ):
+                if when is not None:
+                    attributes[key] = datetime.fromtimestamp(when, tz=timezone.utc).isoformat()
         else:
             self._staleness = None
         return attributes
@@ -258,7 +267,10 @@ class ClientTracker(ScannerEntity):
     @callback
     def _client_event(self, event: ItemEvent, mac: str) -> None:
         """The controller sent new data for this client."""
-        self.seen.observe_raw(time.time(), self.hub.client_raw(self.mac))
+        settings = self.hass.data.get(DATA_SETTINGS) or Settings()
+        self.seen.observe_raw(
+            time.time(), self.hub.client_raw(self.mac), delta=settings.throttle_signal_delta
+        )
         self._recompute()
         self.async_write_ha_state()
         self._announce()
@@ -298,7 +310,12 @@ class ClientTracker(ScannerEntity):
                 connected = True
                 if not self._connected:
                     # Newly connected: everything about it starts as new.
-                    self.seen.reset(now, client.raw.get("ap_mac"), client.raw.get("signal"))
+                    self.seen.reset(
+                        now,
+                        client.raw.get("ap_mac"),
+                        client.raw.get("signal"),
+                        client.raw.get("radio"),
+                    )
                 self._cancel_timer = async_call_later(
                     self.hass, remaining + 1, self._timer_fired
                 )

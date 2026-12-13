@@ -115,12 +115,22 @@ def _result(
 
 
 def place(
-    ctx: Context, ap_area: str | None, signal: float | None, radio: str | None = None
+    ctx: Context,
+    ap_area: str | None,
+    signal: float | None,
+    radio: str | None = None,
+    probe: str | None = None,
 ) -> RoomResult | None:
     """Return the room for a signal on the AP in ``ap_area``.
 
     None when the AP's area has no configuration, so that the caller can fall
     back to the area itself. The result has no AP fields; the caller adds them.
+
+    With ``probe`` set to a room nothing is decided: the result has that room
+    (basis ``probe``) while the room is still possible, and no room once its
+    evidence is gone: a ``must_be_on`` room whose sensor is off, or a single
+    occupancy room that someone else holds. The throttle uses this to keep a
+    client in its room between two runs (sensor.py).
     """
     config = lookup(ctx.access_points, ap_area, canonical=ctx.canonical)
     if config is None:
@@ -220,6 +230,14 @@ def place(
                 elif other.person < who:
                     held = True
         return held
+
+    if probe is not None:
+        still = (not must_be_on(probe) or ctx.sensor_on(probe)) and not (
+            single(probe) and held_by_other(probe)
+        )
+        return RoomResult(
+            probe if still else None, basis="probe", confidence=0, candidates=tuple(cands)
+        )
 
     # 3. must_be_on pruning: removes candidates, never adds
     pool = [r for r in cands if not must_be_on(r) or ctx.sensor_on(r)]

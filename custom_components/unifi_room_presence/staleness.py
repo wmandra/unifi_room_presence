@@ -42,8 +42,17 @@ class ClientSeen:
     report: float | None = None
     signal_changed: float | None = None
     ap_changed: float | None = None
+    radio_changed: float | None = None
+    # When the AP or the radio differed, or the signal moved by the throttle's
+    # delta or more since it last did (a small wobble does not count). This is
+    # the age the room finder's throttle goes by (throttle.py).
+    moved: float | None = None
     _signal: Any = None
     _ap: Any = None
+    _radio: Any = None
+    _moved_signal: Any = None
+    _moved_ap: Any = None
+    _moved_radio: Any = None
     _started: bool = False
 
     @property
@@ -53,16 +62,30 @@ class ClientSeen:
         Unlike ``report``, this does not move while a quiet client sends the
         same values again, so it tells who has moved from who has not.
         """
-        times = [t for t in (self.signal_changed, self.ap_changed) if t is not None]
+        times = [
+            t for t in (self.signal_changed, self.ap_changed, self.radio_changed)
+            if t is not None
+        ]
         return max(times) if times else None
 
-    def reset(self, now: float, ap_mac: Any = None, signal: Any = None) -> None:
+    def reset(
+        self, now: float, ap_mac: Any = None, signal: Any = None, radio: Any = None
+    ) -> None:
         """Start again: everything is as new as ``now`` (a client that has just connected)."""
         self.report = self.signal_changed = self.ap_changed = now
+        self.radio_changed = self.moved = now
         self._ap, self._signal, self._started = ap_mac, signal, True
+        self._radio, self._moved_signal = radio, signal
+        self._moved_ap, self._moved_radio = ap_mac, radio
 
     def observe(
-        self, now: float, ap_mac: Any, signal: Any, reported: float | None = None
+        self,
+        now: float,
+        ap_mac: Any,
+        signal: Any,
+        reported: float | None = None,
+        radio: Any = None,
+        delta: float = 0.0,
     ) -> None:
         """Take a report: note it, and note which of the two values differ.
 
@@ -70,7 +93,7 @@ class ClientSeen:
         very first report only (after a reload); the changes start at ``now``.
         """
         if not self._started:
-            self.reset(now, ap_mac, signal)
+            self.reset(now, ap_mac, signal, radio)
             if isinstance(reported, (int, float)) and 0 < reported <= now:
                 self.report = float(reported)
             return
@@ -79,12 +102,28 @@ class ClientSeen:
             self._signal, self.signal_changed = signal, now
         if ap_mac != self._ap:
             self._ap, self.ap_changed = ap_mac, now
+        if radio != self._radio:
+            self._radio, self.radio_changed = radio, now
+        moved = False
+        if self._moved_ap != ap_mac or self._moved_radio != radio:
+            moved = True
+        else:
+            try:
+                moved = abs(float(signal) - float(self._moved_signal)) >= max(delta, 1e-9)
+            except (TypeError, ValueError):
+                moved = signal != self._moved_signal
+        if moved:
+            self.moved = now
+            self._moved_signal, self._moved_ap, self._moved_radio = signal, ap_mac, radio
 
-    def observe_raw(self, now: float, raw: Mapping[str, Any], first: bool = False) -> None:
+    def observe_raw(
+        self, now: float, raw: Mapping[str, Any], first: bool = False, delta: float = 0.0
+    ) -> None:
         """``observe`` with the values of the controller's client record."""
         self.observe(
             now, raw.get("ap_mac"), raw.get("signal"),
             reported=raw.get("last_seen") if first else None,
+            radio=raw.get("radio"), delta=delta,
         )
 
 

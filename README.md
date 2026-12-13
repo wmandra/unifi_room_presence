@@ -25,7 +25,7 @@ The core integration's device trackers expose few attributes, and no new ones ar
 
 **Client devices and trackers** (one per wireless client)
 - A `device_tracker` entity per client, **disabled by default**. Enable the ones you want in the entity settings and link them to a person. The client's device is created when the tracker is enabled. It is named after the client's alias in the controller, or, with no alias, after its host name plus the last four characters of its MAC address (for example `iPhone 3ff0`), so clients that share a host name can be told apart. Home or not home follows the controller, with a configurable detection time. The device of a client whose tracker is not enabled can be deleted by hand; the controller brings the client back as a new, disabled tracker. If a tracker's entities were left "disabled by device" while the device is enabled (it can happen after disabling and re-enabling a client device), they are enabled again when the integration loads.
-- While the client is connected the tracker has these attributes: `ap_mac`, `essid`, `radio`, `radio_proto`, `vlan`, `signal`, `rssi`, `authorized`, `is_11r`, `is_guest`, `_is_guest_by_uap`, `qos_policy_applied`, `powersave_enabled` (whether the access point sees the client in power save; only present when the controller reports it, and set by most idle phones, so it is not the same as iOS Low Power Mode), `name`, `oui`, `mac`, `ip`, `host_name`, `guest`, `six_ghz_capable` (true once an update has shown the client on 6 GHz, until Home Assistant restarts) and `staleness` (see Staleness). While it is away only `mac`, `name`, `oui`, `guest` and `six_ghz_capable` remain.
+- While the client is connected the tracker has these attributes: `ap_mac`, `essid`, `radio`, `radio_proto`, `vlan`, `signal`, `rssi`, `authorized`, `is_11r`, `is_guest`, `_is_guest_by_uap`, `qos_policy_applied`, `signal_changed`, `ap_changed` and `radio_changed` (when each last differed, see Throttle), `powersave_enabled` (whether the access point sees the client in power save; only present when the controller reports it, and set by most idle phones, so it is not the same as iOS Low Power Mode), `name`, `oui`, `mac`, `ip`, `host_name`, `guest`, `six_ghz_capable` (true once an update has shown the client on 6 GHz, until Home Assistant restarts) and `staleness` (see Staleness). While it is away only `mac`, `name`, `oui`, `guest` and `six_ghz_capable` remain.
 - Entities on each enabled client's device: a *Room* sensor (see below, with `basis` and `confidence` attributes), an *AP distance* sensor and a *Signal correction* number in dB (default 0, a per-device adjustment).
 - A device for each room in your `rooms:` configuration that is also a Home Assistant Area, assigned to that area, with a *People* sensor (see below).
 - On each access point's device: *Reference signal at 1 m* and *Path loss exponent* numbers, the calibration of the distance estimate.
@@ -101,6 +101,13 @@ unifi_room_presence:
     stale_ap_after: 0
     stale_night_factor: 4
     max_stale_signal: 0
+    throttle_steps:
+      - {after: 60, every: 30}
+      - {after: 300, every: 120}
+      - {after: 900, every: 600}
+    throttle_max: 300
+    throttle_power_save_factor: 2
+    throttle_signal_delta: 3
     log_manual_sightings: false
     min_confidence: 0
     schema_version: 1
@@ -206,6 +213,17 @@ The integration keeps three timestamps per client, in memory only (they start ag
 - `ok` otherwise.
 
 A setting of 0 turns that check off. At night all three limits are multiplied by `stale_night_factor` (default 4), since people are still then. The room finder lowers the confidence by 20, 10 or 5 for the three states. `max_stale_signal` (default 0, off) is stricter: when the signal has not changed for that many seconds, outside the night hours, the Room sensor stops trusting it: no room, `basis` `stale`, confidence 0, and the next evaluation starts as for a client with no room. Sightings, away and radio rules are still answered before it.
+
+#### Throttle
+
+A client whose access point, radio and signal have not changed is told the same thing again and again, and every other person's walk (a room sensor, a gate, a People sensor) would run the room finder for it with a different pool. So the finder runs for it less often the older that is, and keeps its room in between.
+
+- **Runs at once:** a change of access point or radio, a signal that moved by `throttle_signal_delta` dB or more since it last moved (default 3; a smaller wobble does not count, a slow drift adds up), a sighting, a change of configuration, the first run, and any client that has no room.
+- **Throttled:** everything else: a room sensor, a People sensor, a report with the same values, the 10 second timer. Below the first step (60 s) every trigger still runs the finder. `throttle_steps` lists `{after, every}` in seconds: once the signal has not moved for `after` seconds, the finder runs at most every `every` seconds (the last step reached counts). `stale_night_factor` stretches the steps at night and `throttle_power_save_factor` (default 2) while the access point sees the client in power save; they multiply, and `throttle_max` (default 300, 0 for no cap) limits the result. `throttle_steps: []` turns the throttle off.
+- **A run that is put off** is not lost: one timer runs the finder when the interval is up.
+- **Lost evidence** is checked on every trigger, throttled or not: if the room the client is in is `must_be_on` and its sensor is off, or a single occupancy room that someone else now holds, the finder runs at once. With the signal stale too (`stale update` or `stale signal`) the client is unknown (`basis` `stale`) instead of being placed again on an old signal.
+
+The tracker's `signal_changed`, `ap_changed` and `radio_changed` attributes are the times (UTC) these last differed.
 
 Three more entities sit on each room device. *Entered or left* is an `event` entity with the types `person_entered` and `person_left` and the event data `person` and `name`; nothing fires for who is already there when it starts or while Home Assistant starts. *Last occupied* is a timestamp sensor holding when the room last went from clear to occupied (the same reading as *Occupied*); it keeps its value across restarts and is unknown until the first time. *Status* is a diagnostic sensor, **disabled by default**, reading `configured` when the room has any option in `rooms:` and `defaults` otherwise, with the attributes `must_be_on`, `loiter`, `single_occupancy`, `gated_by` (the names of its gate rooms) and `occupancy_sensor`.
 
