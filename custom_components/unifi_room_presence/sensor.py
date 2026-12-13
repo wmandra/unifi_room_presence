@@ -58,7 +58,6 @@ from .room_people import (
     RoomEntity,
     async_setup_room_entities,
     person_observations,
-    room_unique_id,
 )
 from .rooms import RoomsConfig
 from .settings import Settings
@@ -285,16 +284,16 @@ class ClientRoom(_ClientLookup, SensorEntity):
         return seen.changed if seen is not None else None
 
     def _inside(self, room: str) -> list[Occupant]:
-        """Return who is in a room (from its People sensor) and where they are on the network."""
-        area = ar.async_get(self.hass).async_get_area_by_name(room)
-        if area is None:
-            return []
-        entity_id = er.async_get(self.hass).async_get_entity_id(
-            "sensor", DOMAIN, room_unique_id(area.id, KIND_PEOPLE)
-        )
-        state = self.hass.states.get(entity_id) if entity_id else None
-        people = (state.attributes.get("people") if state else None) or []
-        best = winners(person_observations(self.hass))
+        """Return who is in a room and where they are on the network.
+
+        Read from the Room sensors themselves, not from the room's People
+        sensor: that one is updated after the Room sensors, so two clients
+        evaluated by the same state change would both see the room as free
+        and both take it (a single occupancy room) until the next evaluation.
+        """
+        observations = person_observations(self.hass)
+        people = occupants(room, observations)
+        best = winners(observations)
         inside: list[Occupant] = []
         for person in people:
             ap_area, signal = None, None
