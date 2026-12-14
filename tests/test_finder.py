@@ -675,37 +675,52 @@ def test_two_guests_follow_the_same_rules_and_end_on_the_tracker_id():
     assert held.room != "bathroom" and kept.room == "bathroom"
 
 
-# --- stay put ------------------------------------------------------------------
+# --- hold_own_bedroom ---------------------------------------------------------
 
 
-STAY = {"settings": {"stay_put": True}}
+HOLD = {"settings": {"hold_own_bedroom": True}}
+SLEEPER = PersonConfig(bedroom="master bedroom")
 
 
-def _pulled(stay: bool, current="den", **kw):
-    """Hallway AP weak band [hallway, den, basement]: the hallway sensor is on (someone else), the person is in the den."""
-    ctx = make(on={"hallway"}, current_room=current, **kw)
-    if stay:
-        ctx = replace(ctx, settings=parse_settings(STAY))
-    return finder.place(ctx, "hallway", -70)
+def _bedroom(hold: bool, current="master bedroom", cfg=SLEEPER, **kw):
+    """Hallway AP strong band [hallway, bathroom, master bedroom]: the hallway sensor is on (someone else)."""
+    ctx = make(on={"hallway"}, current_room=current, person="person.me", person_config=cfg, **kw)
+    if hold:
+        ctx = replace(ctx, settings=parse_settings(HOLD))
+    return finder.place(ctx, "hallway", -45)
 
 
-def test_without_stay_put_another_persons_sensor_pulls_someone_out_of_their_room():
-    r = _pulled(False, unmoved=True)
+def test_without_the_setting_another_persons_hallway_pulls_a_sleeper_out_of_the_bedroom():
+    r = _bedroom(False, unmoved=True)
     assert (r.room, r.basis) == ("hallway", "hints")
 
 
-def test_stay_put_keeps_a_client_that_has_not_moved_in_its_current_room():
-    r = _pulled(True, unmoved=True)
-    assert (r.room, r.basis) == ("den", "stay")
+def test_the_own_gated_bedroom_is_held_while_the_client_has_not_moved():
+    r = _bedroom(True, unmoved=True)
+    assert (r.room, r.basis) == ("master bedroom", "bedroom")
 
 
-def test_stay_put_lets_go_once_the_client_has_moved_or_the_room_is_gone():
-    assert _pulled(True, unmoved=False).room == "hallway"  # signal or AP moved: evidence decides
-    assert _pulled(True, current="kitchen", unmoved=True).room == "hallway"  # not in the pool any more
+def test_the_hold_ends_when_the_client_moved_or_the_room_is_not_the_current_one():
+    assert _bedroom(True, unmoved=False).room == "hallway"  # signal, AP or radio moved
+    assert _bedroom(True, current="bathroom", unmoved=True).room == "hallway"  # not in the bedroom now
 
 
-def test_stay_put_does_not_bring_back_a_room_whose_sensor_is_off():
-    # the hallway sensor is off: it is pruned, so the pool is just [den] (the basement is blocked by its gate) and nothing needs the rule
-    ctx = replace(make(on=set(), current_room="den", unmoved=True), settings=parse_settings(STAY))
-    r = finder.place(ctx, "hallway", -70)
-    assert (r.room, r.basis) == ("den", "gate")
+def test_only_the_persons_own_bedroom_is_held_and_only_when_it_is_gated():
+    other = PersonConfig(bedroom="guest bedroom")
+    assert _bedroom(True, cfg=other, unmoved=True).room == "hallway"  # master bedroom is not theirs
+    # den is their bedroom but has no gated_by: nothing is held there
+    ungated = PersonConfig(bedroom="den")
+    ctx = replace(
+        make(on={"hallway"}, current_room="den", person="person.me", person_config=ungated, unmoved=True),
+        settings=parse_settings(HOLD),
+    )
+    assert finder.place(ctx, "hallway", -70).room == "hallway"
+
+
+def test_the_hold_never_brings_back_a_room_whose_sensor_is_off():
+    ctx = replace(
+        make(on=set(), current_room="master bedroom", person="person.me", person_config=SLEEPER, unmoved=True),
+        settings=parse_settings(HOLD),
+    )
+    r = finder.place(ctx, "hallway", -45)
+    assert r.room == "master bedroom" and r.basis != "bedroom"

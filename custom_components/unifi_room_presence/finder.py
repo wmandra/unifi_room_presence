@@ -15,7 +15,7 @@ as a lone candidate, or as a fallback), and the finder carries on without it:
   6  special purpose              context
   7  loiter (empty pool only)     loiter, no_match
   8  habits                       habit
-     stay put (setting)           stay
+     own bedroom (setting)        bedroom
   9  hints                        hints
   10 occupied                     occupied, night
   11 order                        order
@@ -35,7 +35,7 @@ from .settings import Settings
 BASE_CONFIDENCE = {
     "sensor": 92, "claim": 92, "single": 85, "pruned": 85, "hints": 80,
     "context": 79, "habit": 75, "gate": 70, "night": 65, "occupied": 60,
-    "stay": 72, "loiter": 55, "fallback": 50, "order": 35,
+    "bedroom": 72, "loiter": 55, "fallback": 50, "order": 35,
 }
 PENALTY_NO_SIGNAL = 25
 PENALTY_EDGE = 10
@@ -98,7 +98,7 @@ class Context:
     on_6ghz: bool = False
     changed: float | None = None
     # The client's AP, radio and signal have not moved since this sensor last
-    # ran the finder (stay put).
+    # ran the finder (hold_own_bedroom).
     unmoved: bool = False
 
 
@@ -383,14 +383,18 @@ def place(
         if len(pool) == 1:
             return done(pool[0], "habit")
 
-    # Stay put (setting): a client that has not moved keeps the room it is in
-    # while that room is still possible. Without it the first room of the pool
-    # with hard evidence (the next step) wins, and another person's sensor
-    # trip (a hallway, a porch) pulls someone out of the room they are in
+    # Own bedroom (setting hold_own_bedroom): a person who has not moved keeps
+    # their own bedroom while it is still possible, if it is a gated room.
+    # Without it the first room of the pool with hard evidence (the next step)
+    # wins, and another person's sensor trip (the hallway the bedroom is gated
+    # by) pulls them out of a bedroom whose own sensor only follows the lights,
     # until their signal moves or the sensor is off again.
-    if settings.stay_put and ctx.unmoved and ctx.current_room and len(pool) > 1:
-        if any(_key(r) == _key(ctx.current_room) for r in pool):
-            return done(ctx.current_room, "stay")
+    if (
+        settings.hold_own_bedroom and ctx.unmoved and own and len(pool) > 1
+        and _key(ctx.current_room) == own and own in gates
+        and any(_key(r) == own for r in pool)
+    ):
+        return done(ctx.current_room, "bedroom")
 
     # 9. Hints: the first room with hard evidence
     for r in pool:

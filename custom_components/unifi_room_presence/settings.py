@@ -18,8 +18,8 @@
         throttle_max: 300
         throttle_power_save_factor: 2
         throttle_signal_delta: 3
-        guests_hold_rooms: false
-        stay_put: false
+        guests_hold_rooms: true
+        hold_own_bedroom: false
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ CONF_THROTTLE_POWER_SAVE_FACTOR = "throttle_power_save_factor"
 CONF_THROTTLE_SIGNAL_DELTA = "throttle_signal_delta"
 CONF_LOG_MANUAL_SIGHTINGS = "log_manual_sightings"
 CONF_GUESTS_HOLD_ROOMS = "guests_hold_rooms"
-CONF_STAY_PUT = "stay_put"
+CONF_HOLD_OWN_BEDROOM = "hold_own_bedroom"
 CONF_SCHEMA_VERSION = "schema_version"
 
 # The version of the YAML format this integration reads. Only a breaking
@@ -89,11 +89,10 @@ class Settings:
     log_manual_sightings: bool = False
     # Single occupancy: guest devices count as occupants too (they can hold a
     # room against a person, and a person against them), see finder.py.
-    guests_hold_rooms: bool = False
-    # A client that has not moved keeps its room when the finder would only
-    # swap it for another room of the pool on the evidence of a sensor (step
-    # 9 and later), see finder.py.
-    stay_put: bool = False
+    guests_hold_rooms: bool = True
+    # A person who has not moved keeps their own bedroom, when it is gated, instead
+    # of another room of the pool with a sensor that is on (step 9), see finder.py.
+    hold_own_bedroom: bool = False
 
     def is_night(self, at: time) -> bool:
         """Return True if ``at`` is between the start and end of night."""
@@ -206,7 +205,7 @@ def parse_settings(
         CONF_STALE_SIGNAL_AFTER, CONF_STALE_AP_AFTER, CONF_STALE_NIGHT_FACTOR,
         CONF_MAX_STALE_SIGNAL, CONF_LOG_MANUAL_SIGHTINGS, CONF_THROTTLE_STEPS,
         CONF_THROTTLE_MAX, CONF_THROTTLE_POWER_SAVE_FACTOR, CONF_THROTTLE_SIGNAL_DELTA,
-        CONF_GUESTS_HOLD_ROOMS, CONF_STAY_PUT,
+        CONF_GUESTS_HOLD_ROOMS, CONF_HOLD_OWN_BEDROOM,
     }:
         say(f"settings: unknown option {key!r} ignored")
     night = raw.get(CONF_NIGHT) or {}
@@ -230,8 +229,8 @@ def parse_settings(
         throttle_power_save_factor=_factor(raw, CONF_THROTTLE_POWER_SAVE_FACTOR, 2.0, say),
         throttle_signal_delta=_seconds(raw, CONF_THROTTLE_SIGNAL_DELTA, 3.0, say),
         log_manual_sightings=_flag(raw, CONF_LOG_MANUAL_SIGHTINGS, False, say),
-        guests_hold_rooms=_flag(raw, CONF_GUESTS_HOLD_ROOMS, False, say),
-        stay_put=_flag(raw, CONF_STAY_PUT, False, say),
+        guests_hold_rooms=_flag(raw, CONF_GUESTS_HOLD_ROOMS, True, say),
+        hold_own_bedroom=_flag(raw, CONF_HOLD_OWN_BEDROOM, False, say),
     )
 
 
