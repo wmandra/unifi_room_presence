@@ -183,5 +183,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "duplicate_name": {
+      "title": "Two trackers have the same name",
+      "description": "The tracked clients {macs} are both called \"{name}\". Give each an alias in UniFi (or disable one of the trackers) so they can be told apart when linking trackers to people."
+    }
   }
 }

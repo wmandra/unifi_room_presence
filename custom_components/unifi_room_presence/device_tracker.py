@@ -233,11 +233,20 @@ class ClientTracker(ScannerEntity):
 
     # ------------------------------------------------------------- lifecycle
 
+    @callback
+    def _forget(self) -> None:
+        """Drop this tracker from the hub and re-check the names."""
+        self.hub.trackers.pop(self.mac, None)
+        if self.hass.is_running:
+            self.hub._check_names()
+
     async def async_added_to_hass(self) -> None:
         """Subscribe to client updates and hub signals."""
         await super().async_added_to_hass()
         self.hub.trackers[self.mac] = self
-        self.async_on_remove(lambda: self.hub.trackers.pop(self.mac, None))
+        self.async_on_remove(self._forget)
+        if self.hass.is_running:
+            self.hub._check_names()
         self.async_on_remove(self._cancel_pending_timer)
         self.async_on_remove(
             self.hub.api.clients.subscribe(self._client_event, id_filter=self.mac)

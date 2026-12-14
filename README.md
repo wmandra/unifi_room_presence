@@ -327,6 +327,8 @@ Copy `custom_components/unifi_room_presence` into the `custom_components` folder
 - **Follow Guest Status** (default off): see below.
 - **Guest expiry** (default 14 days): a guest tracker that has not been seen for this long is removed, together with its device when nothing else uses it.
 
+**Repairs.** When two enabled trackers have the same name (the UniFi alias, or the host name with the end of the MAC when there is no alias), a warning appears under *Settings > System > Repairs* naming both MACs. Give each client its own alias in UniFi, or disable one tracker. It clears by itself when the names differ. Clients that only share a host name, such as two iPhones, are not flagged, because the end of the MAC already tells them apart.
+
 ## Guests
 
 A client is *flagged* as a guest when the controller sets either `is_guest` or `_is_guest_by_uap`. The `guest` attribute of each tracker follows these rules:

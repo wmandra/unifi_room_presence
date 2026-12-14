@@ -126,6 +126,16 @@ def label(raw: Mapping[str, Any], mac: str) -> str:
     return mac
 
 
+def duplicate_names(clients: Mapping[str, Mapping[str, Any]]) -> dict[str, list[str]]:
+    """Return the display names that more than one client (by MAC) has."""
+    by_name: dict[str, list[str]] = {}
+    for mac, raw in clients.items():
+        by_name.setdefault(label(raw, mac).casefold(), []).append(mac)
+    return {
+        name: sorted(macs) for name, macs in sorted(by_name.items()) if len(macs) > 1
+    }
+
+
 def mac_from_unique_id(unique_id: str) -> str | None:
     """Return the MAC from a tracker unique ID.
 

@@ -95,6 +95,7 @@ def _make_hub(options=None, clients=None, clients_all=None, persons=None):
     hub.trackers = {}
     hub.seen_macs = set()
     hub._tracker_warned = set()
+    hub._name_issues = set()
     return hub
 
 

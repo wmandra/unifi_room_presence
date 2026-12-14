@@ -199,3 +199,25 @@ def test_normalize_mac_accepts_the_usual_spellings():
         assert normalize_mac(text) == "aa:bb:cc:dd:ee:ff"
     for text in ("", "aa:bb:cc", "gg:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff:00", None, 12):
         assert normalize_mac(text) is None
+
+
+# --- duplicate names -----------------------------------------------------------
+
+
+def test_duplicate_names_by_alias_and_case():
+    clients = {
+        "aa:aa:aa:aa:aa:01": {"name": "Sam's phone"},
+        "aa:aa:aa:aa:aa:02": {"name": "sam's phone"},
+        "aa:aa:aa:aa:aa:03": {"name": "Other"},
+    }
+    assert guest.duplicate_names(clients) == {
+        "sam's phone": ["aa:aa:aa:aa:aa:01", "aa:aa:aa:aa:aa:02"]
+    }
+
+
+def test_same_hostname_with_different_macs_is_not_a_duplicate():
+    clients = {
+        "aa:aa:aa:aa:11:11": {"hostname": "iPhone"},
+        "aa:aa:aa:aa:22:22": {"hostname": "iPhone"},
+    }
+    assert guest.duplicate_names(clients) == {}
