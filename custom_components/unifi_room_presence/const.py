@@ -16,6 +16,7 @@ CONF_ENABLE_NEW_TRACKERS = "enable_new_trackers"
 CONF_TRACK_GUESTS = "track_guests"
 CONF_FOLLOW_GUEST_STATUS = "follow_guest_status"
 CONF_GUEST_EXPIRY_DAYS = "guest_expiry_days"
+CONF_AUTO_ENABLE_SSIDS = "auto_enable_ssids"
 
 DEFAULT_PORT = 443
 DEFAULT_VERIFY_SSL = False

@@ -159,6 +159,23 @@ def client_unique_id_parts(unique_id: str) -> tuple[str, str] | None:
     return mac, kind
 
 
+def auto_enable_expired(
+    ssid: str | None,
+    ssids: Iterable[str],
+    last_seen: Any,
+    now: float,
+    days: int,
+) -> bool:
+    """Return True if a client last seen on an auto-enabled SSID is unseen for ``days``.
+
+    0 days turns the rule off. A client whose last SSID is not known is never
+    removed by it.
+    """
+    if days <= 0 or not ssid or ssid not in set(ssids):
+        return False
+    return guest_expired(last_seen, now, days)
+
+
 def guest_expired(last_seen: Any, now: float, days: int) -> bool:
     """Return True if a client has not been seen for more than ``days`` days."""
     if not isinstance(last_seen, (int, float)) or last_seen <= 0:

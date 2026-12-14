@@ -117,12 +117,14 @@ class ClientTracker(ScannerEntity):
 
     @property
     def entity_registry_enabled_default(self) -> bool:
-        """Follow the "Enable new trackers" option.
+        """Follow the "Enable new trackers" and "SSIDs to auto-enable" options.
 
         The base class enables a tracker only when another integration already
         has a device with the same MAC, which is not what we want.
         """
-        return self.hub.enable_new_trackers
+        return self.hub.enable_new_trackers or self.hub.auto_enables(
+            self.hub.client_raw(self.mac).get("essid")
+        )
 
     async def async_internal_added_to_hass(self) -> None:
         """Give an enabled tracker its own device.

@@ -111,17 +111,20 @@ unifi_room_presence:
     log_manual_sightings: false
     guests_hold_rooms: true
     hold_own_bedroom: false
+    auto_enable_expiry_days: 7
     min_confidence: 0
     schema_version: 1
 ```
 
-Seconds, except `night`, `stale_night_factor`, `min_confidence` and `schema_version`. The values shown are the defaults. `night` is when `night_avoid` applies and when a person's own bedroom is the last guess; `gate_margin`, `gate_trap_after` and `loiter_hold` are explained under the Room sensor, the `stale_*` ones and `max_stale_signal` under Staleness.
+Seconds, except `night`, `stale_night_factor`, `min_confidence`, `auto_enable_expiry_days` (days) and `schema_version`. The values shown are the defaults. `night` is when `night_avoid` applies and when a person's own bedroom is the last guess; `gate_margin`, `gate_trap_after` and `loiter_hold` are explained under the Room sensor, the `stale_*` ones and `max_stale_signal` under Staleness.
 
 `log_manual_sightings` (default `false`): when `true`, every new `manual` sighting writes one line to the log (info level, logger `custom_components.unifi_room_presence.sensor`), once per tracker of the person. It says where the person really is, next to what the room finder alone answered without that sighting (room, basis, confidence, candidates, whether they agree) and what it saw (AP, signal, radio, staleness). Use it to tune the signal bands: report a `manual` sighting each time the placement is wrong, then read the lines. Turn on the logger with `logger: logs: custom_components.unifi_room_presence.sensor: info` if your log level hides info lines.
 
 `guests_hold_rooms` (default `true`): guest devices count as occupants of a `single_occupancy` room, like people. A guest device that is placed in the room can hold it against a person, and a person can hold it against a guest; two guests compete. The rules are the same for everyone (`ap_priority`, then who is already inside, then the weaker signal, 6 GHz, the later change, and last the name; for a guest the name is its tracker's entity id). Someone already inside is displaced only by a client with a better `ap_priority`. With `false` only people count: a person always wins the room against a guest device, a guest never holds it, and two guests can share it.
 
 `hold_own_bedroom` (default `false`): a person whose access point, radio and signal have not moved since the finder last ran for them keeps their own bedroom (`bedroom`, 72) while it is still in the pool, if the bedroom is a gated room (`gated_by`). Without it the first room with evidence (a sensor that is on) takes them at step 9: when someone else walks through the hallway that gates the bedroom, its sensor turns on and pulls a sleeper out of a bedroom whose own sensor only follows the lights, until their signal moves or the hallway is clear. The cost: someone who really walks out of the bedroom into the hallway, with a phone whose signal does not change, stays in the bedroom until the signal, the access point or the radio changes. It never brings back a room whose `must_be_on` sensor is off, and never overrides a gate, single occupancy or a sighting.
+
+`auto_enable_expiry_days` (default `7`, whole days, `0` turns it off): a guest tracker whose client was last seen on one of the *SSIDs to auto-enable* (an option of the integration) and has not been seen for this many days is removed, with its entities and its device when nothing else uses it. It is the faster counterpart of *Guest expiry* (14 days, all guests) for the guest network. The SSID is the one the client was last seen on while connected; the integration remembers it across restarts, so a client that was away before the integration first saw it on the SSID is only removed by *Guest expiry*. A tracker linked to a person is never removed.
 
 `min_confidence` (0 to 100, default 0, which changes nothing) is the lowest confidence the room finder may answer with. A result below it names no room: the Room sensor is unknown, as for `no_match`, and its `basis`, `confidence` and `candidates` attributes still show what the finder found. It applies to the finder's own steps (not to a sighting or a radio rule). A value outside 0 to 100 is ignored with a warning.
 
@@ -320,6 +323,7 @@ Copy `custom_components/unifi_room_presence` into the `custom_components` folder
 *Settings > Devices & services > UniFi Room Presence > Configure.*
 
 - **SSIDs to track**: only wireless clients on these SSIDs are tracked. Leave empty to track every SSID.
+- **SSIDs to auto-enable**: new trackers of clients on these SSIDs (pick the guest SSID here) start enabled, whatever *Enable new trackers* says. It applies when a tracker is created: a tracker you disabled by hand stays disabled, and trackers that already exist are not touched (use the `enable_tracker` action). Guest trackers on these SSIDs are removed when unseen for `auto_enable_expiry_days` (see Settings).
 - **Detection time** (default 120 s): seconds without activity before a client counts as away.
 - **Enable new trackers** (default off): newly discovered trackers are created disabled. Turn this on to have them start enabled.
 - **Track guest devices** (default on): create trackers for clients the controller flags as guests, and the guest summary entities.
