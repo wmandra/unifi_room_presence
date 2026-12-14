@@ -190,3 +190,12 @@ def test_guest_expired():
     assert guest.guest_expired(1000, 1000 + 14 * day + 1, 14)
     assert not guest.guest_expired(None, 10**9, 14)
     assert not guest.guest_expired(0, 10**9, 14)
+
+
+def test_normalize_mac_accepts_the_usual_spellings():
+    from custom_components.unifi_room_presence.guest import normalize_mac
+
+    for text in ("AA:BB:CC:DD:EE:FF", "aa-bb-cc-dd-ee-ff", "aabb.ccdd.eeff", "aabbccddeeff", " Aa:bb:cc:dd:ee:ff "):
+        assert normalize_mac(text) == "aa:bb:cc:dd:ee:ff"
+    for text in ("", "aa:bb:cc", "gg:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff:00", None, 12):
+        assert normalize_mac(text) is None

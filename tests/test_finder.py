@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from dataclasses import replace
+
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -628,3 +630,97 @@ def test_a_probe_drops_a_single_occupancy_room_someone_else_holds():
     me = finder.Occupant("person.me", "hallway", -45.0)
     ctx = make(on={"bathroom"}, inside={"bathroom": [me]}, person="person.me")
     assert finder.place(ctx, "hallway", -45, probe="bathroom").room == "bathroom"
+
+
+# --- guests hold single occupancy rooms (guests_hold_rooms) -----------------
+
+
+def test_a_guest_is_just_another_occupant_with_the_same_tie_breaks():
+    # A guest device in the bathroom, a person arriving on the same AP at the same signal:
+    # the guest is already inside, so the person is held out (the rule for two people).
+    guest = finder.Occupant("device_tracker.visitor", "hallway", -45, guest=True)
+    me = finder.Occupant("person.me", "hallway", -45)
+    held = place("hallway", -45, on={"bathroom"}, person="person.me", inside={"bathroom": [me, guest]})
+    assert held.room != "bathroom"  # equal claim: the name decides ("device_tracker..." sorts before "person...")
+    # The same for the guest as the one who is placed: identity is the tracker id.
+    me_guest = finder.Occupant("device_tracker.visitor", "hallway", -45, guest=True)
+    other = finder.Occupant("person.zz", "hallway", -45)
+    kept = place(
+        "hallway", -45, on={"bathroom"}, identity="device_tracker.visitor",
+        inside={"bathroom": [me_guest, other]},
+    )
+    assert kept.room == "bathroom"
+
+
+def test_ap_priority_decides_between_a_guest_and_a_person_either_way():
+    # bathroom: primary AP hallway, secondary kitchen
+    guest_primary = finder.Occupant("device_tracker.visitor", "hallway", -60, guest=True)
+    person_secondary = finder.Occupant("person.me", "kitchen", -50)
+    mine = place("kitchen", -50, on={"bathroom"}, person="person.me",
+                 inside={"bathroom": [person_secondary, guest_primary]})
+    assert mine.room != "bathroom"  # the guest is on the primary AP: a guest can hold a room against a person
+    person_primary = finder.Occupant("person.me", "hallway", -60)
+    guest_secondary = finder.Occupant("device_tracker.visitor", "kitchen", -50, guest=True)
+    theirs = place("kitchen", -50, on={"bathroom"}, identity="device_tracker.visitor",
+                   inside={"bathroom": [person_primary, guest_secondary]})
+    assert theirs.room != "bathroom"  # and the person on the primary AP holds it against the guest
+
+
+def test_two_guests_follow_the_same_rules_and_end_on_the_tracker_id():
+    a = finder.Occupant("device_tracker.aaa", "hallway", -45, guest=True)
+    b = finder.Occupant("device_tracker.bbb", "hallway", -45, guest=True)
+    # b evaluates: a is inside and sorts first, so b is held out; a keeps the room.
+    held = place("hallway", -45, on={"bathroom"}, identity="device_tracker.bbb", inside={"bathroom": [a, b]})
+    kept = place("hallway", -45, on={"bathroom"}, identity="device_tracker.aaa", inside={"bathroom": [a, b]})
+    assert held.room != "bathroom" and kept.room == "bathroom"
+
+
+# --- hold_own_bedroom ---------------------------------------------------------
+
+
+HOLD = {"settings": {"hold_own_bedroom": True}}
+SLEEPER = PersonConfig(bedroom="master bedroom")
+
+
+def _bedroom(hold: bool, current="master bedroom", cfg=SLEEPER, **kw):
+    """Hallway AP strong band [hallway, bathroom, master bedroom]: the hallway sensor is on (someone else)."""
+    ctx = make(on={"hallway"}, current_room=current, person="person.me", person_config=cfg, **kw)
+    if hold:
+        ctx = replace(ctx, settings=parse_settings(HOLD))
+    return finder.place(ctx, "hallway", -45)
+
+
+def test_without_the_setting_another_persons_hallway_pulls_a_sleeper_out_of_the_bedroom():
+    r = _bedroom(False, unmoved=True)
+    assert (r.room, r.basis) == ("hallway", "hints")
+
+
+def test_the_own_gated_bedroom_is_held_while_the_client_has_not_moved():
+    r = _bedroom(True, unmoved=True)
+    assert (r.room, r.basis) == ("master bedroom", "bedroom")
+
+
+def test_the_hold_ends_when_the_client_moved_or_the_room_is_not_the_current_one():
+    assert _bedroom(True, unmoved=False).room == "hallway"  # signal, AP or radio moved
+    assert _bedroom(True, current="bathroom", unmoved=True).room == "hallway"  # not in the bedroom now
+
+
+def test_only_the_persons_own_bedroom_is_held_and_only_when_it_is_gated():
+    other = PersonConfig(bedroom="guest bedroom")
+    assert _bedroom(True, cfg=other, unmoved=True).room == "hallway"  # master bedroom is not theirs
+    # den is their bedroom but has no gated_by: nothing is held there
+    ungated = PersonConfig(bedroom="den")
+    ctx = replace(
+        make(on={"hallway"}, current_room="den", person="person.me", person_config=ungated, unmoved=True),
+        settings=parse_settings(HOLD),
+    )
+    assert finder.place(ctx, "hallway", -70).room == "hallway"
+
+
+def test_the_hold_never_brings_back_a_room_whose_sensor_is_off():
+    ctx = replace(
+        make(on=set(), current_room="master bedroom", person="person.me", person_config=SLEEPER, unmoved=True),
+        settings=parse_settings(HOLD),
+    )
+    r = finder.place(ctx, "hallway", -45)
+    assert r.room == "master bedroom" and r.basis != "bedroom"

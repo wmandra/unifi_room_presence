@@ -109,6 +109,8 @@ unifi_room_presence:
     throttle_power_save_factor: 2
     throttle_signal_delta: 3
     log_manual_sightings: false
+    guests_hold_rooms: true
+    hold_own_bedroom: false
     min_confidence: 0
     schema_version: 1
 ```
@@ -116,6 +118,10 @@ unifi_room_presence:
 Seconds, except `night`, `stale_night_factor`, `min_confidence` and `schema_version`. The values shown are the defaults. `night` is when `night_avoid` applies and when a person's own bedroom is the last guess; `gate_margin`, `gate_trap_after` and `loiter_hold` are explained under the Room sensor, the `stale_*` ones and `max_stale_signal` under Staleness.
 
 `log_manual_sightings` (default `false`): when `true`, every new `manual` sighting writes one line to the log (info level, logger `custom_components.unifi_room_presence.sensor`), once per tracker of the person. It says where the person really is, next to what the room finder alone answered without that sighting (room, basis, confidence, candidates, whether they agree) and what it saw (AP, signal, radio, staleness). Use it to tune the signal bands: report a `manual` sighting each time the placement is wrong, then read the lines. Turn on the logger with `logger: logs: custom_components.unifi_room_presence.sensor: info` if your log level hides info lines.
+
+`guests_hold_rooms` (default `true`): guest devices count as occupants of a `single_occupancy` room, like people. A guest device that is placed in the room can hold it against a person, and a person can hold it against a guest; two guests compete. The rules are the same for everyone (`ap_priority`, then who is already inside, then the weaker signal, 6 GHz, the later change, and last the name; for a guest the name is its tracker's entity id). Someone already inside is displaced only by a client with a better `ap_priority`. With `false` only people count: a person always wins the room against a guest device, a guest never holds it, and two guests can share it.
+
+`hold_own_bedroom` (default `false`): a person whose access point, radio and signal have not moved since the finder last ran for them keeps their own bedroom (`bedroom`, 72) while it is still in the pool, if the bedroom is a gated room (`gated_by`). Without it the first room with evidence (a sensor that is on) takes them at step 9: when someone else walks through the hallway that gates the bedroom, its sensor turns on and pulls a sleeper out of a bedroom whose own sensor only follows the lights, until their signal moves or the hallway is clear. The cost: someone who really walks out of the bedroom into the hallway, with a phone whose signal does not change, stays in the bedroom until the signal, the access point or the radio changes. It never brings back a room whose `must_be_on` sensor is off, and never overrides a gate, single occupancy or a sighting.
 
 `min_confidence` (0 to 100, default 0, which changes nothing) is the lowest confidence the room finder may answer with. A result below it names no room: the Room sensor is unknown, as for `no_match`, and its `basis`, `confidence` and `candidates` attributes still show what the finder found. It applies to the finder's own steps (not to a sighting or a radio rule). A value outside 0 to 100 is ignored with a warning.
 
@@ -193,6 +199,7 @@ For a connected client the Room sensor decides in this order, and the first step
 6. **special purpose** (`context`, 79): a room with `special_purpose` is dropped unless its entity is on. While it is on and nothing else is left, `gathers_in` places the person there (when the candidates include the room or one named in `gathers_from`).
 7. **loiter**, when nothing is left: a loiter room the client was in less than `loiter_hold` seconds ago is kept (`loiter`, 55); otherwise `no_match`, 0, and the room is unknown.
 8. **habits** (`habit`, 75): rooms in the person's `almost_never` (and `night_avoid` at night) are dropped, never the last room.
+   - With `hold_own_bedroom`: a person who has not moved keeps their own gated bedroom if it is still in the pool (`bedroom`, 72).
 9. **hints** (`hints`, 80): the first room that has `must_be_on` or a matching hint.
 10. The rooms are ranked: the person's own bedroom, then the others, then other people's bedrooms. The first one whose occupancy sensor is on wins (`occupied`, 60), never another person's bedroom. At night the own bedroom is the last guess (`night`, 65).
 11. **order** (35): the first ranked room.
@@ -276,7 +283,7 @@ unifi_room_presence:
 
 - With `type: sighting`, a score at or above the threshold decides step 0; a lower one is kept as a hint. With `type: hint`, a score at or above the threshold is a hint and a lower one is ignored.
 - A configured source only works in its `rooms`; a call for another room fails.
-- `name` cannot be one of the room finder's own bases (`sensor`, `gate`, `pruned`, `single`, `claim`, `fallback`, `context`, `loiter`, `no_match`, `habit`, `hints`, `occupied`, `night`, `order`, `radio`, `stale`) or `sighting` or `manual`. A wrong `sightings` block fails the load, with a message in the log.
+- `name` cannot be one of the room finder's own bases (`sensor`, `gate`, `pruned`, `single`, `claim`, `bedroom`, `fallback`, `context`, `loiter`, `no_match`, `habit`, `hints`, `occupied`, `night`, `order`, `radio`, `stale`) or `sighting` or `manual`. A wrong `sightings` block fails the load, with a message in the log.
 
 Sightings are kept in memory only.
 
@@ -341,6 +348,16 @@ action: unifi_room_presence.reconnect_client
 target:
   entity_id: device_tracker.alice_phone
 ```
+
+`unifi_room_presence.enable_tracker` turns on a client's tracker by its MAC address, as the entity settings do, so you do not have to find the right tracker in the entity list for a MAC you took from the controller's client list. Turning one off is done in the entity settings. `mac` is one address or a list, in any usual spelling (`AA:BB:CC:DD:EE:FF`, `aa-bb-cc-dd-ee-ff`, `aabbccddeeff`):
+
+```yaml
+action: unifi_room_presence.enable_tracker
+data:
+  mac: ["aa:bb:cc:dd:ee:ff", "11-22-33-44-55-66"]
+```
+
+The tracker has to exist already: it is registered, disabled, when the client connects and passes the integration's SSID and guest filters (new trackers start disabled unless *Enable new trackers* is on). A MAC with no tracker, or text that is not a MAC, fails the call before anything is changed. Enabling reloads the integration a moment later, so the tracker and the entities of its device (Room, AP distance and so on) are created, like turning on the entity in the settings. A tracker that is already enabled is left alone.
 
 ## Using it next to the core UniFi integration
 

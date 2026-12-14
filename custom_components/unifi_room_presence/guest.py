@@ -138,6 +138,19 @@ def mac_from_unique_id(unique_id: str) -> str | None:
     return mac if mac.count(":") == 5 else None
 
 
+def normalize_mac(text: object) -> str | None:
+    """Return a MAC as lowercase ``aa:bb:cc:dd:ee:ff``, or None if it is not one.
+
+    Accepts the usual spellings: colons, dashes, dots (``aabb.ccdd.eeff``) or none.
+    """
+    if not isinstance(text, str):
+        return None
+    digits = "".join(ch for ch in text.strip().lower() if ch not in ":-. ")
+    if len(digits) != 12 or any(ch not in "0123456789abcdef" for ch in digits):
+        return None
+    return ":".join(digits[i : i + 2] for i in range(0, 12, 2))
+
+
 def client_unique_id_parts(unique_id: str) -> tuple[str, str] | None:
     """Split a ``<mac>-<kind>`` unique ID of a client entity, else None."""
     mac, sep, kind = (unique_id or "").partition("-")

@@ -141,6 +141,16 @@
       "name": "Reconnect client",
       "description": "Asks the controller to disconnect a client so that it reconnects."
     },
+    "enable_tracker": {
+      "name": "Enable tracker",
+      "description": "Enables the tracker of a client by its MAC address, like turning on its entity in the settings, and reloads the integration so its tracker and the entities of its device are created. The tracker has to exist already: it is registered once the client has connected.",
+      "fields": {
+        "mac": {
+          "name": "MAC address",
+          "description": "The MAC address of the client (colons, dashes or none), or a list of them."
+        }
+      }
+    },
     "reload": {
       "name": "Reload configuration",
       "description": "Reads the unifi_room_presence block of the configuration again, without a restart."
