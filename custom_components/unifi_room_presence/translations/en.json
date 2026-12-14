@@ -44,6 +44,7 @@
         "title": "UniFi Room Presence options",
         "data": {
           "ssid_filter": "SSIDs to track",
+          "auto_enable_ssids": "SSIDs to auto-enable",
           "detection_time": "Detection time",
           "enable_new_trackers": "Enable new trackers",
           "track_guests": "Track guest devices",
@@ -52,6 +53,7 @@
         },
         "data_description": {
           "ssid_filter": "Only wireless clients on these SSIDs are tracked. Leave empty to track every SSID.",
+          "auto_enable_ssids": "New trackers of clients on these SSIDs start enabled, whatever Enable new trackers says (for example the guest SSID). Guest trackers are still removed by Guest expiry.",
           "detection_time": "Seconds without activity before a client counts as away.",
           "enable_new_trackers": "Newly discovered trackers start disabled. Turn this on to have them start enabled.",
           "track_guests": "Create trackers for clients the controller flags as guests, and the guest summary entities.",
@@ -180,6 +182,12 @@
           "description": "Seconds the sighting counts. Default from the configuration of the basis, else 60."
         }
       }
+    }
+  },
+  "issues": {
+    "duplicate_name": {
+      "title": "Two trackers have the same name",
+      "description": "The tracked clients {macs} are both called \"{name}\". Give each an alias in UniFi (or disable one of the trackers) so they can be told apart when linking trackers to people."
     }
   }
 }

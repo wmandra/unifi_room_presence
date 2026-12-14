@@ -21,6 +21,7 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_DETECTION_TIME,
+    CONF_AUTO_ENABLE_SSIDS,
     CONF_ENABLE_NEW_TRACKERS,
     CONF_FOLLOW_GUEST_STATUS,
     CONF_GUEST_EXPIRY_DAYS,
@@ -208,7 +209,8 @@ class UnifiRoomPresenceOptionsFlow(OptionsFlow):
 
         options = self.config_entry.options
         selected = list(options.get(CONF_SSID_FILTER, []))
-        ssids = set(selected)
+        auto = list(options.get(CONF_AUTO_ENABLE_SSIDS, []))
+        ssids = set(selected) | set(auto)
         hub = getattr(self.config_entry, "runtime_data", None)
         if hub is not None:
             for wlan in hub.api.wlans.values():
@@ -220,6 +222,16 @@ class UnifiRoomPresenceOptionsFlow(OptionsFlow):
             {
                 vol.Optional(
                     CONF_SSID_FILTER, default=selected
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=sorted(ssids),
+                        multiple=True,
+                        custom_value=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_AUTO_ENABLE_SSIDS, default=auto
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=sorted(ssids),

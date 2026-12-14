@@ -320,11 +320,14 @@ Copy `custom_components/unifi_room_presence` into the `custom_components` folder
 *Settings > Devices & services > UniFi Room Presence > Configure.*
 
 - **SSIDs to track**: only wireless clients on these SSIDs are tracked. Leave empty to track every SSID.
+- **SSIDs to auto-enable**: new trackers of clients on these SSIDs (pick the guest SSID here) start enabled, whatever *Enable new trackers* says. It applies when a tracker is created: a tracker you disabled by hand stays disabled, and trackers that already exist are not touched (use the `enable_tracker` action). Guest trackers on them are removed by *Guest expiry* like any other guest.
 - **Detection time** (default 120 s): seconds without activity before a client counts as away.
 - **Enable new trackers** (default off): newly discovered trackers are created disabled. Turn this on to have them start enabled.
 - **Track guest devices** (default on): create trackers for clients the controller flags as guests, and the guest summary entities.
 - **Follow Guest Status** (default off): see below.
 - **Guest expiry** (default 14 days): a guest tracker that has not been seen for this long is removed, together with its device when nothing else uses it.
+
+**Repairs.** When two enabled trackers have the same name (the UniFi alias, or the host name with the end of the MAC when there is no alias), a warning appears under *Settings > System > Repairs* naming both MACs. Give each client its own alias in UniFi, or disable one tracker. It clears by itself when the names differ. Clients that only share a host name, such as two iPhones, are not flagged, because the end of the MAC already tells them apart.
 
 ## Guests
 

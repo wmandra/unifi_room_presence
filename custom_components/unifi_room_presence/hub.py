@@ -29,7 +29,11 @@ from aiounifi.models.configuration import Configuration
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
@@ -42,6 +46,7 @@ from homeassistant.util.ssl import get_default_context
 
 from . import guest
 from .const import (
+    CONF_AUTO_ENABLE_SSIDS,
     CONF_DETECTION_TIME,
     CONF_ENABLE_NEW_TRACKERS,
     CONF_FOLLOW_GUEST_STATUS,
@@ -132,6 +137,8 @@ class Hub:
         self._person_listener: Any = None
         # Tracker mistakes already reported, so each is logged once.
         self._tracker_warned: set[str] = set()
+        # Repair issues for tracked clients that share a display name.
+        self._name_issues: set[str] = set()
 
     # ------------------------------------------------------------------ names
 
@@ -170,6 +177,15 @@ class Hub:
     def ssid_filter(self) -> list[str]:
         """SSIDs to track; empty means all."""
         return list(self.entry.options.get(CONF_SSID_FILTER, []))
+
+    @property
+    def auto_enable_ssids(self) -> list[str]:
+        """SSIDs whose new trackers start enabled."""
+        return list(self.entry.options.get(CONF_AUTO_ENABLE_SSIDS, []))
+
+    def auto_enables(self, ssid: Any) -> bool:
+        """Return True if new trackers of clients on ``ssid`` start enabled."""
+        return bool(ssid) and ssid in self.auto_enable_ssids
 
     @property
     def detection_time(self) -> int:
@@ -270,6 +286,9 @@ class Hub:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        for issue_id in self._name_issues:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        self._name_issues.clear()
         if self._person_listener is not None:
             self._person_listener.async_remove()
             self._person_listener = None
@@ -390,11 +409,41 @@ class Hub:
                 "not flag it as a guest, so it counts as a guest device; add it to a "
                 "person or disable it"
             )
+        self._check_names()
         for key, message in current.items():
             if key not in self._tracker_warned:
                 _LOGGER.warning(message)
         # A mistake that was fixed is forgotten, so it is reported again if it returns.
         self._tracker_warned = set(current)
+
+    @callback
+    def _check_names(self) -> None:
+        """Raise a repair for each display name that two tracked clients share.
+
+        The name (alias, else host name and the end of the MAC) is what the
+        tracker, its device and its entity id are made from, so two clients
+        with the same one cannot be told apart when linking people.
+        """
+        clients = {mac: self.client_raw(mac) for mac in self.trackers}
+        duplicates = guest.duplicate_names(clients)
+        wanted = {f"duplicate_name_{name}": name for name in duplicates}
+        for issue_id, name in wanted.items():
+            macs = duplicates[name]
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="duplicate_name",
+                translation_placeholders={
+                    "name": guest.label(clients[macs[0]], macs[0]),
+                    "macs": ", ".join(macs),
+                },
+            )
+        for issue_id in self._name_issues - set(wanted):
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        self._name_issues = set(wanted)
 
     def person_for(self, tracker_entity_id: str | None) -> str | None:
         """Return the person entity that lists the tracker, if any."""
