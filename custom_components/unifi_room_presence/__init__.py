@@ -25,6 +25,7 @@ from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
     device_registry as dr,
+    entity_registry as er,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
@@ -32,6 +33,7 @@ from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
+from . import guest
 from .access_points import CONF_ACCESS_POINTS, parse_access_points
 from .client_entities import (
     async_reenable_stuck_entities,
@@ -50,6 +52,8 @@ from .const import (
     DATA_SIGHTINGS,
     DOMAIN,
     PLATFORMS,
+    SERVICE_DISABLE_TRACKER,
+    SERVICE_ENABLE_TRACKER,
     SERVICE_RELOAD,
     SERVICE_REPORT_SIGHTING,
     SIGNAL_SIGHTING,
@@ -158,6 +162,10 @@ CONFIG_SCHEMA = vol.Schema(
         )
     },
     extra=vol.ALLOW_EXTRA,
+)
+
+TRACKER_SCHEMA = vol.Schema(
+    {vol.Required("mac"): vol.All(cv.ensure_list, [cv.string])}
 )
 
 SIGHTING_SCHEMA = vol.Schema(
@@ -291,7 +299,57 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             hass, sighting.expires_at - sighting.set_at + 0.5, _announce_sighting
         )
 
+    def _set_trackers(call: ServiceCall, enable: bool) -> None:
+        """Enable or disable the trackers of the given MACs, as the entity settings do."""
+        macs = []
+        for text in call.data["mac"]:
+            mac = guest.normalize_mac(text)
+            if mac is None:
+                raise ServiceValidationError(f"{text!r} is not a MAC address")
+            macs.append(mac)
+        registry = er.async_get(hass)
+        found = {}
+        for reg in registry.entities.values():
+            if reg.domain == "device_tracker" and reg.platform == DOMAIN:
+                mac = guest.mac_from_unique_id(reg.unique_id)
+                if mac is not None:
+                    found[mac.lower()] = reg
+        missing = [mac for mac in macs if mac not in found]
+        if missing:
+            raise ServiceValidationError(
+                f"No tracker for {', '.join(missing)}: a tracker exists once the client has "
+                "connected (turn on Enable new trackers, or enable it by hand the first time)"
+            )
+        reload_entries: set[str] = set()
+        for mac in macs:
+            reg = found[mac]
+            if enable and reg.disabled_by is not None:
+                registry.async_update_entity(reg.entity_id, disabled_by=None)
+                if reg.config_entry_id:
+                    reload_entries.add(reg.config_entry_id)
+            elif not enable and reg.disabled_by is None:
+                registry.async_update_entity(
+                    reg.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+                )
+        # Enabling an entity does not load it by itself: reload the entry, as the
+        # entity settings do after a few seconds, so the tracker and the entities
+        # that hang off its device are created.
+        for entry_id in reload_entries:
+            hass.config_entries.async_schedule_reload(entry_id)
+
+    async def _enable_tracker(call: ServiceCall) -> None:
+        _set_trackers(call, True)
+
+    async def _disable_tracker(call: ServiceCall) -> None:
+        _set_trackers(call, False)
+
     hass.services.async_register(DOMAIN, SERVICE_RELOAD, _reload)
+    hass.services.async_register(
+        DOMAIN, SERVICE_ENABLE_TRACKER, _enable_tracker, schema=TRACKER_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_DISABLE_TRACKER, _disable_tracker, schema=TRACKER_SCHEMA
+    )
     hass.services.async_register(
         DOMAIN, SERVICE_REPORT_SIGHTING, _report_sighting, schema=SIGHTING_SCHEMA
     )

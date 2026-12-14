@@ -36,6 +36,8 @@ DATA_SIGHTING_CONFIG = f"{DOMAIN}_sighting_config"
 DATA_JUST_LOADED = f"{DOMAIN}_just_loaded"
 SERVICE_RELOAD = "reload"
 SERVICE_REPORT_SIGHTING = "report_sighting"
+SERVICE_ENABLE_TRACKER = "enable_tracker"
+SERVICE_DISABLE_TRACKER = "disable_tracker"
 SIGNAL_SIGHTING = f"{DOMAIN}-sighting"
 
 MANUFACTURER = "Ubiquiti Inc."
