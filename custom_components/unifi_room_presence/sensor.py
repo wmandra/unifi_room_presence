@@ -59,6 +59,7 @@ from .radio import radio_room
 from .room_people import (
     RoomEntity,
     async_setup_room_entities,
+    guest_rooms,
     person_observations,
 )
 from .rooms import RoomsConfig
@@ -290,6 +291,27 @@ class ClientRoom(_ClientLookup, SensorEntity):
         seen = getattr(tracker, "seen", None)
         return seen.changed if seen is not None else None
 
+    def _occupant(self, key: str, tracker: Any, *, guest: bool = False) -> Occupant:
+        """Return an occupant (``key`` is a person entity or a guest tracker) from its tracker state."""
+        ap_area, signal = None, None
+        if tracker is not None:
+            found = self._find_ap(tracker.attributes.get("ap_mac") or "")
+            ap_area = found[1] if found else None
+            try:
+                signal = float(tracker.attributes.get("signal"))
+            except (TypeError, ValueError):
+                signal = None
+        attrs = tracker.attributes if tracker is not None else {}
+        return Occupant(
+            key,
+            ap_area,
+            signal,
+            six_ghz_capable=bool(attrs.get("six_ghz_capable")),
+            on_6ghz=attrs.get("radio") == "6e",
+            changed=self._changed(attrs.get("mac")),
+            guest=guest,
+        )
+
     def _inside(self, room: str) -> list[Occupant]:
         """Return who is in a room and where they are on the network.
 
@@ -297,37 +319,27 @@ class ClientRoom(_ClientLookup, SensorEntity):
         sensor: that one is updated after the Room sensors, so two clients
         evaluated by the same state change would both see the room as free
         and both take it (a single occupancy room) until the next evaluation.
+        With ``guests_hold_rooms`` the guest devices placed in the room count
+        too, so a guest can hold a single occupancy room.
         """
         observations = person_observations(self.hass)
         people = occupants(room, observations)
         best = winners(observations)
         inside: list[Occupant] = []
         for person in people:
-            ap_area, signal = None, None
             observed = best.get(person)
             tracker = (
                 self.hass.states.get(observed.tracker)
                 if observed and observed.tracker
                 else None
             )
-            if tracker is not None:
-                found = self._find_ap(tracker.attributes.get("ap_mac") or "")
-                ap_area = found[1] if found else None
-                try:
-                    signal = float(tracker.attributes.get("signal"))
-                except (TypeError, ValueError):
-                    signal = None
-            attrs = tracker.attributes if tracker is not None else {}
-            inside.append(
-                Occupant(
-                    person,
-                    ap_area,
-                    signal,
-                    six_ghz_capable=bool(attrs.get("six_ghz_capable")),
-                    on_6ghz=attrs.get("radio") == "6e",
-                    changed=self._changed(attrs.get("mac")),
-                )
-            )
+            inside.append(self._occupant(person, tracker))
+        settings = self.hass.data.get(DATA_SETTINGS) or Settings()
+        if settings.guests_hold_rooms:
+            wanted = room.strip().casefold()
+            for entity_id, where in guest_rooms(self.hass, self.hub):
+                if where.strip().casefold() == wanted:
+                    inside.append(self._occupant(entity_id, self.hass.states.get(entity_id), guest=True))
         return inside
 
     @callback
@@ -383,6 +395,7 @@ class ClientRoom(_ClientLookup, SensorEntity):
             entity_state=self._entity_state,
             inside=self._inside,
             person=person,
+            identity="" if person else (tracker_id or ""),
             person_config=config,
             bedrooms=[c.bedroom for c in people.values() if c.bedroom],
             night=night,
@@ -393,6 +406,11 @@ class ClientRoom(_ClientLookup, SensorEntity):
             six_ghz_capable=bool(state and state.attributes.get("six_ghz_capable")),
             on_6ghz=bool(state and state.attributes.get("radio") == "6e"),
             changed=self._changed(self.mac),
+            unmoved=bool(
+                seen is not None
+                and self._last_run is not None
+                and seen.moved == self._moved_mark
+            ),
         )
 
         radio = (state.attributes if state else {}).get("radio")

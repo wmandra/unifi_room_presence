@@ -15,6 +15,7 @@ as a lone candidate, or as a fallback), and the finder carries on without it:
   6  special purpose              context
   7  loiter (empty pool only)     loiter, no_match
   8  habits                       habit
+     stay put (setting)           stay
   9  hints                        hints
   10 occupied                     occupied, night
   11 order                        order
@@ -34,7 +35,7 @@ from .settings import Settings
 BASE_CONFIDENCE = {
     "sensor": 92, "claim": 92, "single": 85, "pruned": 85, "hints": 80,
     "context": 79, "habit": 75, "gate": 70, "night": 65, "occupied": 60,
-    "loiter": 55, "fallback": 50, "order": 35,
+    "stay": 72, "loiter": 55, "fallback": 50, "order": 35,
 }
 PENALTY_NO_SIGNAL = 25
 PENALTY_EDGE = 10
@@ -51,6 +52,7 @@ def _key(name: str | None) -> str:
 class Occupant:
     """Someone in a room, and the access point and signal they are on."""
 
+    # A person entity, or with guests_hold_rooms the entity id of a guest device.
     person: str
     ap_area: str | None = None
     signal: float | None = None
@@ -61,6 +63,7 @@ class Occupant:
     # When the client's signal or access point last differed (epoch seconds,
     # ClientSeen.changed), None if unknown.
     changed: float | None = None
+    guest: bool = False
 
 
 @dataclass
@@ -79,6 +82,9 @@ class Context:
     # Everyone in a room, this person included if they are there.
     inside: Callable[[str], Sequence[Occupant]]
     person: str | None = None
+    # Who this client is for the single occupancy rules when it is no person: the
+    # entity id of its tracker (a guest device, with guests_hold_rooms).
+    identity: str = ""
     person_config: PersonConfig | None = None
     bedrooms: Collection[str] = ()       # the bedroom of every person
     night: bool = False
@@ -91,6 +97,9 @@ class Context:
     six_ghz_capable: bool = False
     on_6ghz: bool = False
     changed: float | None = None
+    # The client's AP, radio and signal have not moved since this sensor last
+    # ran the finder (stay put).
+    unmoved: bool = False
 
 
 def _result(
@@ -162,7 +171,7 @@ def place(
         avoid |= {_key(r) for r in person_cfg.night_avoid}
     own = _key(person_cfg.bedroom) if person_cfg and person_cfg.bedroom else ""
     theirs = {_key(b) for b in ctx.bedrooms if b} - {own}
-    who = ctx.person or ""
+    who = ctx.person or ctx.identity
 
     bypassed_rooms: set[str] = set()
 
@@ -373,6 +382,15 @@ def place(
         pool = kept
         if len(pool) == 1:
             return done(pool[0], "habit")
+
+    # Stay put (setting): a client that has not moved keeps the room it is in
+    # while that room is still possible. Without it the first room of the pool
+    # with hard evidence (the next step) wins, and another person's sensor
+    # trip (a hallway, a porch) pulls someone out of the room they are in
+    # until their signal moves or the sensor is off again.
+    if settings.stay_put and ctx.unmoved and ctx.current_room and len(pool) > 1:
+        if any(_key(r) == _key(ctx.current_room) for r in pool):
+            return done(ctx.current_room, "stay")
 
     # 9. Hints: the first room with hard evidence
     for r in pool:
