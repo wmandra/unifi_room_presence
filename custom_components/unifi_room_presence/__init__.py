@@ -52,7 +52,6 @@ from .const import (
     DATA_SIGHTINGS,
     DOMAIN,
     PLATFORMS,
-    SERVICE_DISABLE_TRACKER,
     SERVICE_ENABLE_TRACKER,
     SERVICE_RELOAD,
     SERVICE_REPORT_SIGHTING,
@@ -299,8 +298,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             hass, sighting.expires_at - sighting.set_at + 0.5, _announce_sighting
         )
 
-    def _set_trackers(call: ServiceCall, enable: bool) -> None:
-        """Enable or disable the trackers of the given MACs, as the entity settings do."""
+    async def _enable_tracker(call: ServiceCall) -> None:
+        """Enable the trackers of the given MACs, as the entity settings do."""
         macs = []
         for text in call.data["mac"]:
             mac = guest.normalize_mac(text)
@@ -317,38 +316,25 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         missing = [mac for mac in macs if mac not in found]
         if missing:
             raise ServiceValidationError(
-                f"No tracker for {', '.join(missing)}: a tracker exists once the client has "
-                "connected (turn on Enable new trackers, or enable it by hand the first time)"
+                f"No tracker for {', '.join(missing)}: one is registered (disabled) when the "
+                "client connects and passes the SSID and guest filters of the integration"
             )
         reload_entries: set[str] = set()
         for mac in macs:
             reg = found[mac]
-            if enable and reg.disabled_by is not None:
+            if reg.disabled_by is not None:
                 registry.async_update_entity(reg.entity_id, disabled_by=None)
                 if reg.config_entry_id:
                     reload_entries.add(reg.config_entry_id)
-            elif not enable and reg.disabled_by is None:
-                registry.async_update_entity(
-                    reg.entity_id, disabled_by=er.RegistryEntryDisabler.USER
-                )
         # Enabling an entity does not load it by itself: reload the entry, as the
         # entity settings do after a few seconds, so the tracker and the entities
         # that hang off its device are created.
         for entry_id in reload_entries:
             hass.config_entries.async_schedule_reload(entry_id)
 
-    async def _enable_tracker(call: ServiceCall) -> None:
-        _set_trackers(call, True)
-
-    async def _disable_tracker(call: ServiceCall) -> None:
-        _set_trackers(call, False)
-
     hass.services.async_register(DOMAIN, SERVICE_RELOAD, _reload)
     hass.services.async_register(
         DOMAIN, SERVICE_ENABLE_TRACKER, _enable_tracker, schema=TRACKER_SCHEMA
-    )
-    hass.services.async_register(
-        DOMAIN, SERVICE_DISABLE_TRACKER, _disable_tracker, schema=TRACKER_SCHEMA
     )
     hass.services.async_register(
         DOMAIN, SERVICE_REPORT_SIGHTING, _report_sighting, schema=SIGHTING_SCHEMA

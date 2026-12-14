@@ -349,7 +349,7 @@ target:
   entity_id: device_tracker.alice_phone
 ```
 
-`unifi_room_presence.enable_tracker` and `unifi_room_presence.disable_tracker` turn a client's tracker on or off by its MAC address, as the entity settings do, for use from a script or while working with the controller's client list. `mac` is one address or a list, in any usual spelling (`AA:BB:CC:DD:EE:FF`, `aa-bb-cc-dd-ee-ff`, `aabbccddeeff`):
+`unifi_room_presence.enable_tracker` turns on a client's tracker by its MAC address, as the entity settings do, so you do not have to find the right tracker in the entity list for a MAC you took from the controller's client list. Turning one off is done in the entity settings. `mac` is one address or a list, in any usual spelling (`AA:BB:CC:DD:EE:FF`, `aa-bb-cc-dd-ee-ff`, `aabbccddeeff`):
 
 ```yaml
 action: unifi_room_presence.enable_tracker
@@ -357,7 +357,7 @@ data:
   mac: ["aa:bb:cc:dd:ee:ff", "11-22-33-44-55-66"]
 ```
 
-The tracker has to exist already: it is registered once the client has connected (new trackers start disabled unless *Enable new trackers* is on). A MAC with no tracker, or text that is not a MAC, fails the call before anything is changed. Enabling reloads the integration a moment later, so the tracker and the entities of its device (Room, AP distance and so on) are created, like turning on the entity in the settings; disabling takes effect at once.
+The tracker has to exist already: it is registered, disabled, when the client connects and passes the integration's SSID and guest filters (new trackers start disabled unless *Enable new trackers* is on). A MAC with no tracker, or text that is not a MAC, fails the call before anything is changed. Enabling reloads the integration a moment later, so the tracker and the entities of its device (Room, AP distance and so on) are created, like turning on the entity in the settings. A tracker that is already enabled is left alone.
 
 ## Using it next to the core UniFi integration
 

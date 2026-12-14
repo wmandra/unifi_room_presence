@@ -15,15 +15,6 @@ enable_tracker:
         text:
           multiple: true
 
-disable_tracker:
-  fields:
-    mac:
-      required: true
-      example: "aa:bb:cc:dd:ee:ff"
-      selector:
-        text:
-          multiple: true
-
 report_sighting:
   fields:
     person:

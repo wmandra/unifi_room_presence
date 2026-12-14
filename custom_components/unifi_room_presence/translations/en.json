@@ -151,16 +151,6 @@
         }
       }
     },
-    "disable_tracker": {
-      "name": "Disable tracker",
-      "description": "Disables the tracker of a client by its MAC address, like turning off its entity in the settings.",
-      "fields": {
-        "mac": {
-          "name": "MAC address",
-          "description": "The MAC address of the client (colons, dashes or none), or a list of them."
-        }
-      }
-    },
     "reload": {
       "name": "Reload configuration",
       "description": "Reads the unifi_room_presence block of the configuration again, without a restart."
