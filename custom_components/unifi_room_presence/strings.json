@@ -53,7 +53,7 @@
         },
         "data_description": {
           "ssid_filter": "Only wireless clients on these SSIDs are tracked. Leave empty to track every SSID.",
-          "auto_enable_ssids": "New trackers of clients on these SSIDs start enabled, whatever Enable new trackers says (for example the guest SSID). Guest trackers on them are removed after the days set by auto_enable_expiry_days in the settings.",
+          "auto_enable_ssids": "New trackers of clients on these SSIDs start enabled, whatever Enable new trackers says (for example the guest SSID). Guest trackers are still removed by Guest expiry.",
           "detection_time": "Seconds without activity before a client counts as away.",
           "enable_new_trackers": "Newly discovered trackers start disabled. Turn this on to have them start enabled.",
           "track_guests": "Create trackers for clients the controller flags as guests, and the guest summary entities.",

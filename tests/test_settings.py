@@ -148,16 +148,3 @@ def test_a_bad_min_confidence_warns_and_uses_zero():
         log, say = _warned()
         assert settings.parse_settings({"settings": {"min_confidence": bad}}, say).min_confidence == 0
         assert len(log) == 1 and "min_confidence" in log[0]
-
-
-def test_auto_enable_expiry_days_defaults_to_seven_and_is_read():
-    assert settings.parse_settings(None).auto_enable_expiry_days == 7
-    assert settings.parse_settings({"settings": {"auto_enable_expiry_days": 0}}).auto_enable_expiry_days == 0
-    assert settings.parse_settings({"settings": {"auto_enable_expiry_days": 30}}).auto_enable_expiry_days == 30
-
-
-def test_a_bad_auto_enable_expiry_days_warns_and_uses_seven():
-    for bad in (-1, 1.5, "7", True, None):
-        log, say = _warned()
-        assert settings.parse_settings({"settings": {"auto_enable_expiry_days": bad}}, say).auto_enable_expiry_days == 7
-        assert len(log) == 1 and "auto_enable_expiry_days" in log[0]

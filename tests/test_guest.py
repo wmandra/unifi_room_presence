@@ -199,26 +199,3 @@ def test_normalize_mac_accepts_the_usual_spellings():
         assert normalize_mac(text) == "aa:bb:cc:dd:ee:ff"
     for text in ("", "aa:bb:cc", "gg:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff:00", None, 12):
         assert normalize_mac(text) is None
-
-
-# --- auto-enabled SSIDs ------------------------------------------------------
-
-DAY = 86400.0
-
-
-def test_auto_enable_expired_on_the_chosen_ssid():
-    now = 100 * DAY
-    assert guest.auto_enable_expired("Guest", ["Guest"], now - 8 * DAY, now, 7)
-    assert not guest.auto_enable_expired("Guest", ["Guest"], now - 6 * DAY, now, 7)
-
-
-def test_auto_enable_expired_ignores_other_ssids_and_unknown():
-    now = 100 * DAY
-    assert not guest.auto_enable_expired("Home", ["Guest"], now - 30 * DAY, now, 7)
-    assert not guest.auto_enable_expired(None, ["Guest"], now - 30 * DAY, now, 7)
-    assert not guest.auto_enable_expired("Guest", [], now - 30 * DAY, now, 7)
-
-
-def test_auto_enable_expired_zero_days_is_off():
-    now = 100 * DAY
-    assert not guest.auto_enable_expired("Guest", ["Guest"], now - 30 * DAY, now, 0)

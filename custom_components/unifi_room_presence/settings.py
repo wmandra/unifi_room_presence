@@ -20,7 +20,6 @@
         throttle_signal_delta: 3
         guests_hold_rooms: true
         hold_own_bedroom: false
-        auto_enable_expiry_days: 7
 """
 
 from __future__ import annotations
@@ -50,7 +49,6 @@ CONF_THROTTLE_SIGNAL_DELTA = "throttle_signal_delta"
 CONF_LOG_MANUAL_SIGHTINGS = "log_manual_sightings"
 CONF_GUESTS_HOLD_ROOMS = "guests_hold_rooms"
 CONF_HOLD_OWN_BEDROOM = "hold_own_bedroom"
-CONF_AUTO_ENABLE_EXPIRY_DAYS = "auto_enable_expiry_days"
 CONF_SCHEMA_VERSION = "schema_version"
 
 # The version of the YAML format this integration reads. Only a breaking
@@ -95,9 +93,6 @@ class Settings:
     # A person who has not moved keeps their own bedroom, when it is gated, instead
     # of another room of the pool with a sensor that is on (step 9), see finder.py.
     hold_own_bedroom: bool = False
-    # Days unseen before a guest tracker on an auto-enabled SSID is removed (the
-    # SSIDs are an option of the integration); 0 keeps them, see hub.py.
-    auto_enable_expiry_days: int = 7
 
     def is_night(self, at: time) -> bool:
         """Return True if ``at`` is between the start and end of night."""
@@ -117,18 +112,6 @@ def _seconds(
         value = -1.0
     if value < 0:
         say(f"settings: {key} {raw[key]!r} is not a number of seconds, using {default:g}")
-        return default
-    return value
-
-
-def _days(
-    raw: Mapping[str, Any], key: str, default: int, say: Callable[[str], None]
-) -> int:
-    if key not in raw:
-        return default
-    value = raw[key]
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        say(f"settings: {key} {value!r} is not a whole number of days, using {default}")
         return default
     return value
 
@@ -222,7 +205,7 @@ def parse_settings(
         CONF_STALE_SIGNAL_AFTER, CONF_STALE_AP_AFTER, CONF_STALE_NIGHT_FACTOR,
         CONF_MAX_STALE_SIGNAL, CONF_LOG_MANUAL_SIGHTINGS, CONF_THROTTLE_STEPS,
         CONF_THROTTLE_MAX, CONF_THROTTLE_POWER_SAVE_FACTOR, CONF_THROTTLE_SIGNAL_DELTA,
-        CONF_GUESTS_HOLD_ROOMS, CONF_HOLD_OWN_BEDROOM, CONF_AUTO_ENABLE_EXPIRY_DAYS,
+        CONF_GUESTS_HOLD_ROOMS, CONF_HOLD_OWN_BEDROOM,
     }:
         say(f"settings: unknown option {key!r} ignored")
     night = raw.get(CONF_NIGHT) or {}
@@ -248,7 +231,6 @@ def parse_settings(
         log_manual_sightings=_flag(raw, CONF_LOG_MANUAL_SIGHTINGS, False, say),
         guests_hold_rooms=_flag(raw, CONF_GUESTS_HOLD_ROOMS, True, say),
         hold_own_bedroom=_flag(raw, CONF_HOLD_OWN_BEDROOM, False, say),
-        auto_enable_expiry_days=_days(raw, CONF_AUTO_ENABLE_EXPIRY_DAYS, 7, say),
     )
 
 

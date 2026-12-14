@@ -38,7 +38,6 @@ from homeassistant.helpers.event import (
     async_track_time_interval,
 )
 from homeassistant.helpers.start import async_at_started
-from homeassistant.helpers.storage import Store
 from homeassistant.util.ssl import get_default_context
 
 from . import guest
@@ -55,14 +54,12 @@ from .const import (
     DEFAULT_ENABLE_NEW_TRACKERS,
     DEFAULT_FOLLOW_GUEST_STATUS,
     DEFAULT_GUEST_EXPIRY_DAYS,
-    DATA_SETTINGS,
     DEFAULT_TRACK_GUESTS,
     DOMAIN,
     MANUFACTURER,
     RETRY_MAX,
     RETRY_MIN,
 )
-from .settings import Settings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -131,12 +128,6 @@ class Hub:
         self.trackers: dict[str, Any] = {}
         # MACs a tracker entity has been created for in this session.
         self.seen_macs: set[str] = set()
-        # The SSID each client was last seen on: the controller does not say
-        # for a client that is away. Kept across restarts.
-        self.last_ssid: dict[str, str] = {}
-        self._ssid_store: Store[dict[str, str]] = Store(
-            hass, 1, f"{DOMAIN}.last_ssid.{entry.entry_id}"
-        )
         self._task: asyncio.Task | None = None
         self._unsubs: list[Callable[[], None]] = []
         self._person_listener: Any = None
@@ -245,16 +236,6 @@ class Hub:
         except CONNECT_ERRORS as err:
             raise ConfigEntryNotReady(str(err)) from err
 
-        stored = await self._ssid_store.async_load()
-        if isinstance(stored, dict):
-            self.last_ssid = {str(k): str(v) for k, v in stored.items() if v}
-        for client in self.api.clients.values():
-            self._note_ssid(client.raw)
-        self._unsubs.append(
-            self.api.clients.subscribe(
-                self._on_client_event, (ItemEvent.ADDED, ItemEvent.CHANGED)
-            )
-        )
         self._register_controller_device()
         for device in self.api.devices.values():
             self._register_access_point(device)
@@ -368,22 +349,6 @@ class Hub:
         )
 
     @callback
-    def _on_client_event(self, event: ItemEvent, mac: str) -> None:
-        """Remember the SSID a client is on."""
-        client = self.api.clients.get(mac)
-        if client is not None:
-            self._note_ssid(client.raw)
-
-    @callback
-    def _note_ssid(self, raw: dict[str, Any]) -> None:
-        """Record the SSID of a connected wireless client, save when it changed."""
-        mac, ssid = raw.get("mac"), raw.get("essid")
-        if not mac or not ssid or self.last_ssid.get(mac) == ssid:
-            return
-        self.last_ssid[mac] = ssid
-        self._ssid_store.async_delay_save(lambda: dict(self.last_ssid), 30)
-
-    @callback
     def _on_device_event(self, event: ItemEvent, obj_id: str) -> None:
         """Keep the access point devices current."""
         device = self.api.devices.get(obj_id)
@@ -481,11 +446,6 @@ class Hub:
         await self._async_expire_guests(None)
         self._check_trackers()
 
-    def _auto_enable_expiry_days(self) -> int:
-        """Days unseen before a guest on an auto-enabled SSID goes (the setting)."""
-        settings = self.hass.data.get(DATA_SETTINGS) or Settings()
-        return settings.auto_enable_expiry_days
-
     async def _async_expire_guests(self, now: datetime | None) -> None:
         """Remove guest trackers that have not been seen for a while."""
         entity_registry = er.async_get(self.hass)
@@ -509,23 +469,14 @@ class Hub:
                 continue
             if not self.is_guest(reg.entity_id, mac):
                 continue
-            last_seen = known.raw.get("last_seen")
             if not guest.guest_expired(
-                last_seen, current, self.guest_expiry_days
-            ) and not guest.auto_enable_expired(
-                self.last_ssid.get(mac),
-                self.auto_enable_ssids,
-                last_seen,
-                current,
-                self._auto_enable_expiry_days(),
+                known.raw.get("last_seen"), current, self.guest_expiry_days
             ):
                 continue
             _LOGGER.debug("Removing guest tracker %s (unseen)", reg.entity_id)
             device_id = reg.device_id
             entity_registry.async_remove(reg.entity_id)
             self.seen_macs.discard(mac)
-            if self.last_ssid.pop(mac, None) is not None:
-                self._ssid_store.async_delay_save(lambda: dict(self.last_ssid), 30)
             if device_id:
                 # The room, distance and correction entities go with it.
                 for other in er.async_entries_for_device(
