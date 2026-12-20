@@ -22,9 +22,27 @@ def _wlan_has_passphrase(raw: dict) -> bool:
 
 
 def wlan_wanted(hub: Hub, raw: dict) -> bool:
-    """Return True for a WLAN that gets a device: a guest network or one in the SSID filter."""
-    return _wlan_has_passphrase(raw) and (
-        bool(raw.get("is_guest")) or raw.get("name") in hub.ssid_filter
+    """Return True for a WLAN that gets a device: an enabled guest network or one in the SSID filter.
+
+    A WLAN the controller has disabled is skipped. A record without an
+    ``enabled`` field counts as enabled.
+    """
+    return (
+        _wlan_has_passphrase(raw)
+        and raw.get("enabled", True)
+        and (bool(raw.get("is_guest")) or raw.get("name") in hub.ssid_filter)
+    )
+
+
+def wlan_device_info(hub: Hub, wlan_id: str, name: str | None) -> DeviceInfo:
+    """Return the device of a WLAN; the QR code and the clients sensor share it."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"{hub.site}-wlan-{wlan_id}")},
+        name=name,
+        manufacturer=MANUFACTURER,
+        model="WLAN",
+        entry_type=DeviceEntryType.SERVICE,
+        via_device=(DOMAIN, hub.controller_id),
     )
 
 
@@ -109,14 +127,7 @@ class WlanQrImage(ImageEntity):
         # Only the WLANs the controller marks as guest networks start enabled.
         self._attr_entity_registry_enabled_default = bool(raw.get("is_guest"))
         self._attr_image_last_updated = dt_util.utcnow()
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{hub.site}-wlan-{wlan_id}")},
-            name=raw.get("name"),
-            manufacturer=MANUFACTURER,
-            model="WLAN",
-            entry_type=DeviceEntryType.SERVICE,
-            via_device=(DOMAIN, hub.controller_id),
-        )
+        self._attr_device_info = wlan_device_info(hub, wlan_id, raw.get("name"))
 
     async def async_added_to_hass(self) -> None:
         """Follow changes to the WLAN."""

@@ -22,6 +22,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN, KIND_ROOM
 from .hub import Hub
+from .image import wlan_device_info, wlan_wanted
 from .room_people import people_not_placed
 
 STATE_CONNECTED = 1  # the controller's device state for a connected device
@@ -93,6 +94,95 @@ def async_setup_ap_entities(
 
     _sync()
     entry.async_on_unload(hub.api.devices.subscribe(_sync, (ItemEvent.ADDED,)))
+
+
+def clients_on_ssid(hub: Hub, ssid: str) -> int:
+    """Return how many wireless clients the controller reports on an SSID."""
+    return sum(
+        1
+        for client in hub.api.clients.values()
+        if not client.raw.get("is_wired") and client.raw.get("essid") == ssid
+    )
+
+
+@callback
+def async_setup_wlan_entities(
+    entry: ConfigEntry,
+    hub: Hub,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Add a clients sensor for each WLAN that has a device, now and as WLANs appear."""
+    added: set[str] = set()
+
+    @callback
+    def _sync(*_: Any) -> None:
+        new = [
+            WlanClients(hub, wlan_id)
+            for wlan_id, wlan in hub.api.wlans.items()
+            if wlan_id not in added and wlan_wanted(hub, wlan.raw)
+        ]
+        added.update(entity.wlan_id for entity in new)
+        if new:
+            async_add_entities(new)
+
+    _sync()
+    entry.async_on_unload(
+        hub.api.wlans.subscribe(_sync, (ItemEvent.ADDED, ItemEvent.CHANGED))
+    )
+
+
+class WlanClients(SensorEntity):
+    """How many wireless clients are on this WLAN's SSID right now."""
+
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_translation_key = "wlan_clients"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, hub: Hub, wlan_id: str) -> None:
+        """Initialize the sensor."""
+        self.hub = hub
+        self.wlan_id = wlan_id
+        raw = hub.api.wlans[wlan_id].raw
+        self._attr_unique_id = f"{hub.site}-wlan-{wlan_id}-clients"
+        self._attr_device_info = wlan_device_info(hub, wlan_id, raw.get("name"))
+
+    def _ssid(self) -> str | None:
+        wlan = self.hub.api.wlans.get(self.wlan_id)
+        return wlan.raw.get("name") if wlan is not None else None
+
+    @property
+    def available(self) -> bool:
+        """Available while the controller is reachable and still lists this WLAN."""
+        return self.hub.available and self._ssid() is not None
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the number of clients on this SSID (counted by name)."""
+        ssid = self._ssid()
+        return None if ssid is None else clients_on_ssid(self.hub, ssid)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the SSID the clients are counted on."""
+        return {"ssid": self._ssid()}
+
+    @callback
+    def _update(self, *_: Any) -> None:
+        self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the clients and the WLAN."""
+        self.async_on_remove(
+            self.hub.api.clients.subscribe(
+                self._update, (ItemEvent.ADDED, ItemEvent.CHANGED, ItemEvent.DELETED)
+            )
+        )
+        self.async_on_remove(
+            self.hub.api.wlans.subscribe(
+                self._update, id_filter=self.wlan_id
+            )
+        )
 
 
 class _ApEntity:

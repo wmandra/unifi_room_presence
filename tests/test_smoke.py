@@ -873,6 +873,36 @@ def test_ap_clients_counts_clients_and_lists_people_and_guests():
     assert sensor._attr_device_info["identifiers"] == {("unifi_room_presence", "ap:1")}
 
 
+def test_wlan_clients_counts_wireless_clients_on_the_ssid():
+    extras = _load("hub_extras")
+    wlans = {
+        "w1": SimpleNamespace(raw={"name": "Home", "x_passphrase": "p", "enabled": True}),
+    }
+    clients = {
+        "c1": SimpleNamespace(raw={"essid": "Home"}),
+        "c2": SimpleNamespace(raw={"essid": "Home"}),
+        "c3": SimpleNamespace(raw={"essid": "IoT"}),
+        "c4": SimpleNamespace(raw={"essid": "Home", "is_wired": True}),
+        "c5": SimpleNamespace(raw={}),
+    }
+    hub = _wlan_hub(["Home"], {})
+    hub.api.wlans = wlans
+    hub.api.clients = SimpleNamespace(values=lambda: clients.values())
+    hub.available = True
+    hub.controller_id = "ctrl"
+    sensor = extras.WlanClients(hub, "w1")
+    assert sensor._attr_unique_id == "default-wlan-w1-clients"
+    assert sensor._attr_device_info["identifiers"] == {("unifi_room_presence", "default-wlan-w1")}
+    assert sensor.native_value == 2
+    assert sensor.extra_state_attributes == {"ssid": "Home"}
+    assert sensor.available
+    del wlans["w1"]  # the controller dropped the WLAN
+    assert not sensor.available and sensor.native_value is None
+    wlans["w1"] = SimpleNamespace(raw={"name": "Home"})
+    hub.available = False
+    assert not sensor.available
+
+
 def test_ap_status_is_on_only_when_connected_and_adopted():
     extras = _load("hub_extras")
     devices = {"ap:1": SimpleNamespace(raw={"type": "uap", "mac": "ap:1", "state": 1, "adopted": True})}
@@ -1358,6 +1388,16 @@ def test_only_guest_or_filtered_wlans_are_wanted():
     assert image.wlan_wanted(hub, home)
     assert not image.wlan_wanted(hub, iot)
     assert not image.wlan_wanted(hub, open_net)
+
+
+def test_disabled_wlans_are_not_wanted():
+    image = _load("image")
+    hub = _wlan_hub(["Home"], {})
+    assert image.wlan_wanted(hub, {"name": "Home", "x_passphrase": "p", "enabled": True})
+    assert not image.wlan_wanted(hub, {"name": "Home", "x_passphrase": "p", "enabled": False})
+    assert not image.wlan_wanted(
+        hub, {"name": "Guest", "x_passphrase": "p", "is_guest": True, "enabled": False}
+    )
 
 
 def test_unwanted_wlan_device_is_removable_and_others_are_not():

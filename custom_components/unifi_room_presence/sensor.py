@@ -66,7 +66,12 @@ from .rooms import RoomsConfig
 from .settings import Settings
 from .sightings import BASIS_MANUAL, manual_sighting_line
 from .room import BASIS_STALE, RoomResult, find_room
-from .hub_extras import ApClients, UnknownLocation, async_setup_ap_entities
+from .hub_extras import (
+    ApClients,
+    UnknownLocation,
+    async_setup_ap_entities,
+    async_setup_wlan_entities,
+)
 from .room_extras import LastOccupied, RoomStatus
 
 _LOGGER = logging.getLogger(__name__)
@@ -100,6 +105,7 @@ async def async_setup_entry(
     )
     async_add_entities([UnknownLocation(hub)])
     async_setup_ap_entities(hass, entry, hub, async_add_entities, ApClients)
+    async_setup_wlan_entities(entry, hub, async_add_entities)
 
 
 class RoomPeople(RoomEntity, SensorEntity):

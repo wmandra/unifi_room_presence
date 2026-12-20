@@ -119,6 +119,9 @@
       },
       "unknown_location": {
         "name": "Unknown location"
+      },
+      "wlan_clients": {
+        "name": "Clients"
       }
     },
     "image": {
