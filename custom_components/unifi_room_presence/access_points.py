@@ -17,7 +17,10 @@ name a ``radio`` (``2_4ghz``, ``5ghz`` or ``6ghz``): a client on that radio
 is checked against the bands of its radio and the bands without ``radio``
 together, ordered by ``min``; at an equal ``min`` the band of its radio goes
 first. A band can also carry a ``penalty``, taken off the
-confidence of a placement made from that band. A missing
+confidence of a placement made from that band, and ``must_be_on`` (``false``
+skips the ``must_be_on`` test of the rooms in that band, ``true`` forces it,
+left out each room keeps its own setting), for example a very strong signal
+that places someone in a room whose occupancy sensor is off. A missing
 signal counts as 0 dBm, the strongest band, as the macro does. Room order is
 kept. Room names are free text. ``fallbacks`` are rooms added back when
 nothing else is left (not used yet).
@@ -36,6 +39,7 @@ CONF_MIN = "min"
 CONF_ROOMS = "rooms"
 CONF_RADIO = "radio"
 CONF_PENALTY = "penalty"
+CONF_MUST_BE_ON = "must_be_on"
 
 # The name of a radio in a band, and the controller's name for it (the tracker's
 # ``radio`` attribute).
@@ -53,6 +57,7 @@ class Band:
     rooms: tuple[str, ...]
     radio: str | None = None  # the controller's name (ng, na, 6e); None: any radio
     penalty: int = 0          # taken off the confidence of a placement from this band
+    must_be_on: bool | None = None  # None: each room's own setting; False skips the test, True forces it
 
 
 @dataclass(frozen=True)
@@ -71,6 +76,12 @@ def _rooms(value: Any) -> tuple[str, ...]:
     return tuple(str(room).strip() for room in value if str(room).strip())
 
 
+def _truthy(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "yes", "on", "1")
+    return bool(value)
+
+
 def _radio_name(value: Any) -> str | None:
     """Return the controller's name for a radio written in a band, or None."""
     return RADIOS.get(str(value).strip().lower().replace(".", "_"))
@@ -81,7 +92,7 @@ def _parse_bands(
 ) -> tuple[Band, ...]:
     bands: list[Band] = []
     for item in items or []:
-        allowed = {CONF_MIN, CONF_ROOMS, CONF_RADIO, CONF_PENALTY}
+        allowed = {CONF_MIN, CONF_ROOMS, CONF_RADIO, CONF_PENALTY, CONF_MUST_BE_ON}
         if not isinstance(item, Mapping) or set(item) - allowed:
             say(f"access_points {area}: band {item!r} ignored")
             continue
@@ -119,7 +130,8 @@ def _parse_bands(
                     "number of 0 or more, ignored"
                 )
                 penalty = 0
-        bands.append(Band(floor, rooms, radio, penalty))
+        must_be_on = _truthy(item[CONF_MUST_BE_ON]) if item.get(CONF_MUST_BE_ON) is not None else None
+        bands.append(Band(floor, rooms, radio, penalty, must_be_on))
     # Each radio (and the bands without one) is its own list: strongest first,
     # and at most one band without min, last.
     ordered: list[Band] = []
@@ -167,6 +179,7 @@ class BandMatch:
     rooms: tuple[str, ...]
     edge: bool
     penalty: int = 0
+    must_be_on: bool | None = None  # the band's own must_be_on for its rooms; None: each room's own
 
 
 def lookup(
@@ -224,7 +237,7 @@ def match_band(
                 (band.min is not None and level - band.min < 3)
                 or (index > 0 and bands[index - 1].min - level <= 3)
             )
-            return BandMatch(band.rooms, edge, band.penalty)
+            return BandMatch(band.rooms, edge, band.penalty, band.must_be_on)
     return None
 
 

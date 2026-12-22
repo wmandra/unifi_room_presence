@@ -40,6 +40,7 @@ from .const import (
     DEFAULT_PATH_LOSS_EXPONENT,
     DEFAULT_REFERENCE_SIGNAL,
     DOMAIN,
+    KIND_ACTIVITY,
     KIND_DISTANCE,
     KIND_LAST_OCCUPIED,
     KIND_PEOPLE,
@@ -72,7 +73,7 @@ from .hub_extras import (
     async_setup_ap_entities,
     async_setup_wlan_entities,
 )
-from .room_extras import LastOccupied, RoomStatus
+from .room_extras import LastOccupied, RoomActivity, RoomStatus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -102,6 +103,10 @@ async def async_setup_entry(
     )
     async_setup_room_entities(
         hass, entry, hub, async_add_entities, "sensor", KIND_STATUS, RoomStatus
+    )
+    async_setup_room_entities(
+        hass, entry, hub, async_add_entities, "sensor", KIND_ACTIVITY, RoomActivity,
+        include=lambda room: bool(room.activity_attribute),
     )
     async_add_entities([UnknownLocation(hub)])
     async_setup_ap_entities(hass, entry, hub, async_add_entities, ApClients)

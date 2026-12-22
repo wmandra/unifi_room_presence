@@ -52,6 +52,7 @@ KIND_OCCUPIED = "occupied"
 KIND_ENTERED_LEFT = "entered-left"
 KIND_LAST_OCCUPIED = "last-occupied"
 KIND_STATUS = "status"
+KIND_ACTIVITY = "activity"
 CLIENT_KINDS = (KIND_ROOM, KIND_DISTANCE, KIND_SIGNAL_CORRECTION)
 
 # Defaults for the per access point distance calibration (the macro's "a"

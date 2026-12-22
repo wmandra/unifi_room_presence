@@ -155,9 +155,16 @@ def place(
     cands = list(match.rooms) if match else []
     edge = bool(match and match.edge)
     band_penalty = match.penalty if match else 0
+    band_must_be_on = match.must_be_on if match else None
+    band_keys = {_key(r) for r in cands}
     rooms, settings = ctx.rooms, ctx.settings
 
     def must_be_on(name: str) -> bool:
+        # A band's own must_be_on decides for the rooms of that band (false:
+        # the sensor is not needed there, true: it is); rooms added from
+        # elsewhere (fallbacks, hints) keep their own setting.
+        if band_must_be_on is not None and _key(name) in band_keys:
+            return band_must_be_on
         cfg = rooms.get(name)
         return cfg is not None and cfg.must_be_on
 
@@ -401,7 +408,7 @@ def place(
         cfg = rooms.get(r)
         if cfg is None:
             continue
-        if cfg.must_be_on or any(
+        if (cfg.must_be_on and ctx.sensor_on(r)) or any(
             ctx.entity_state(h.entity) is not None
             and state_text(ctx.entity_state(h.entity)) == h.state
             for h in cfg.hints

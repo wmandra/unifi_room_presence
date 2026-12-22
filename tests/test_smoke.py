@@ -729,12 +729,13 @@ def test_room_status_state_and_short_attributes():
     assert attrs == {
         "must_be_on": True, "loiter": False, "single_occupancy": False,
         "gated_by": ["stairs", "hall"], "occupancy_sensor": "binary_sensor.den_motion",
+        "activity_attribute": None,
     }
     assert extras.room_status(cfg.get("empty"))[0] == "defaults"
     assert extras.room_status(cfg.get("stairs"))[1]["loiter"] is True
     assert extras.room_status(None) == ("defaults", {
         "must_be_on": False, "loiter": False, "single_occupancy": False,
-        "gated_by": [], "occupancy_sensor": None})
+        "gated_by": [], "occupancy_sensor": None, "activity_attribute": None})
 
 
 def test_room_status_entity_is_a_disabled_diagnostic_sensor():
@@ -1635,3 +1636,62 @@ def test_throttle_keeps_the_room_between_runs_and_runs_when_due():
         assert room.native_value is None and room._result.basis == "stale"
     finally:
         sensor_mod.ar, sensor_mod.dt_util, sensor_mod.async_call_later = saved
+
+
+def test_room_activity_is_the_attribute_of_the_occupancy_sensor_and_unknown_when_missing():
+    extras = _load("room_extras")
+    block = {"rooms": {"den": {"occupancy_sensor": "binary_sensor.den", "activity_attribute": "current_activity"}}}
+    states = {"binary_sensor.den": SimpleNamespace(attributes={"current_activity": "Watching TV"})}
+    entity = _room(extras.RoomActivity, block=block, states=states)
+    assert entity._attr_unique_id == "room-a1-activity"
+    assert entity.native_value == "Watching TV"
+    assert entity.extra_state_attributes == {"occupancy_sensor": "binary_sensor.den", "attribute": "current_activity"}
+    states["binary_sensor.den"] = SimpleNamespace(attributes={"current_activity": " "})
+    assert entity.native_value is None                  # empty
+    states["binary_sensor.den"] = SimpleNamespace(attributes={})
+    assert entity.native_value is None                  # attribute missing
+    del states["binary_sensor.den"]
+    assert entity.native_value is None                  # sensor missing
+    # a change of the occupancy sensor (its attributes included) is an input
+    assert entity._is_input({"entity_id": "binary_sensor.den"}) is True
+    assert entity._is_input({"entity_id": "binary_sensor.other"}) is False
+    # configuration without the option: no value
+    other = _room(extras.RoomActivity, block={"rooms": {"den": {"occupancy_sensor": "binary_sensor.den"}}},
+                  states={"binary_sensor.den": SimpleNamespace(attributes={"current_activity": "x"})})
+    assert other.native_value is None
+
+
+def test_only_rooms_with_an_activity_attribute_get_the_activity_sensor():
+    rp = _load("room_people")
+    mod_rooms = _load("rooms")
+    const = _load("const")
+    areas = {"Den": SimpleNamespace(id="a1", name="Den"), "Hall": SimpleNamespace(id="a2", name="Hall")}
+    made, removed = [], []
+    rp.ar = SimpleNamespace(
+        async_get=lambda hass: SimpleNamespace(async_get_area_by_name=lambda n: next(
+            (a for a in areas.values() if a.name.casefold() == n.casefold()), None)),
+        EVENT_AREA_REGISTRY_UPDATED="area_registry_updated",
+    )
+    rp.er = SimpleNamespace(
+        async_get=lambda hass: SimpleNamespace(async_remove=removed.append),
+        async_entries_for_config_entry=lambda registry, entry_id: [],
+        async_entries_for_device=lambda registry, device_id: [],
+    )
+    rp.dr = SimpleNamespace(async_get=lambda hass: SimpleNamespace(async_remove_device=lambda d: None))
+    rp.async_dispatcher_connect = lambda hass, signal, target: (lambda: None)
+    block = {"rooms": {
+        "den": {"occupancy_sensor": "binary_sensor.den", "activity_attribute": "current_activity"},
+        "hall": {"occupancy_sensor": "binary_sensor.hall"},
+    }}
+    hass = SimpleNamespace(
+        data={const.DATA_ROOMS: mod_rooms.parse_rooms(block)},
+        bus=SimpleNamespace(async_listen=lambda *a, **k: (lambda: None)),
+    )
+    entry = SimpleNamespace(entry_id="e", async_on_unload=lambda f: None)
+    hub = SimpleNamespace(signal_config="cfg")
+    rp.async_setup_room_entities(
+        hass, entry, hub, lambda entities: made.extend(entities), "sensor", "activity",
+        lambda hub, area: SimpleNamespace(area_id=area.id, name=area.name),
+        include=lambda room: bool(room.activity_attribute),
+    )
+    assert [e.name for e in made] == ["Den"]
