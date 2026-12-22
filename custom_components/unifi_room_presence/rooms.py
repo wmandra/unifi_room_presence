@@ -39,12 +39,13 @@ CONF_ACTIVE_WHEN = "active_when"
 CONF_GATHERS_IN = "gathers_in"
 CONF_GATHERS_FROM = "gathers_from"
 CONF_HINTS = "hints"
+CONF_ACTIVITY_ATTRIBUTE = "activity_attribute"
 CONF_ENTITY = "entity"
 CONF_STATE = "state"
 
 _OPTIONS = {
     CONF_OCCUPANCY_SENSOR, CONF_MUST_BE_ON, CONF_LOITER, CONF_SINGLE_OCCUPANCY,
-    CONF_AP_PRIORITY, CONF_GATED_BY, CONF_SPECIAL_PURPOSE, CONF_HINTS,
+    CONF_AP_PRIORITY, CONF_GATED_BY, CONF_SPECIAL_PURPOSE, CONF_HINTS, CONF_ACTIVITY_ATTRIBUTE,
     "sightings",  # read by sightings.py
 }
 _ENTITY_ID = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
@@ -90,6 +91,24 @@ class RoomConfig:
     gated_by: tuple[Gate, ...] = ()
     special_purpose: SpecialPurpose | None = None
     hints: tuple[Hint, ...] = ()
+    # The attribute of the occupancy sensor that holds what is going on in the room
+    # (for example ``current_activity``); the Room device gets an Activity sensor.
+    activity_attribute: str | None = None
+
+
+def activity_value(attributes: Mapping[str, Any] | None, name: str | None) -> str | None:
+    """Return the room's activity: the value of attribute ``name``, or None.
+
+    None (shown as unknown) when no attribute is configured, the sensor is
+    missing, the attribute is missing, or its value is empty.
+    """
+    if not name or not attributes:
+        return None
+    value = attributes.get(name)
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
 
 
 @dataclass(frozen=True)
@@ -235,6 +254,14 @@ def parse_rooms(
         if not isinstance(priority, Mapping) or set(priority) - {CONF_PRIMARY, CONF_SECONDARY}:
             say(f"rooms {name}: ap_priority {priority!r} ignored")
             priority = {}
+        activity = None
+        if raw.get(CONF_ACTIVITY_ATTRIBUTE) is not None:
+            activity = str(raw[CONF_ACTIVITY_ATTRIBUTE]).strip() or None
+            if activity is None:
+                say(f"rooms {name}: activity_attribute is empty, ignored")
+            elif sensor is None:
+                say(f"rooms {name}: activity_attribute needs an occupancy_sensor, ignored")
+                activity = None
         rooms[name.casefold()] = RoomConfig(
             name=name,
             occupancy_sensor=sensor,
@@ -249,5 +276,6 @@ def parse_rooms(
                 if raw.get(CONF_SPECIAL_PURPOSE) is not None else None
             ),
             hints=_hints(name, raw.get(CONF_HINTS), say),
+            activity_attribute=activity,
         )
     return RoomsConfig(rooms)

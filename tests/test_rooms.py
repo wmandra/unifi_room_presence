@@ -103,3 +103,31 @@ rooms:
     kitchen = cfg.get("kitchen")
     assert kitchen == rooms.RoomConfig(name="kitchen")
     assert len(messages) == 9
+
+
+def test_activity_attribute_is_read_and_needs_an_occupancy_sensor():
+    messages = []
+    cfg = rooms.parse_rooms(yaml.safe_load("""
+rooms:
+  living room: {occupancy_sensor: binary_sensor.room_presence_living_room, activity_attribute: " current_activity "}
+  den: {activity_attribute: current_activity}
+  hall: {occupancy_sensor: binary_sensor.hall, activity_attribute: ""}
+  loft: {occupancy_sensor: binary_sensor.loft}
+"""), messages.append)
+    assert cfg.get("living room").activity_attribute == "current_activity"
+    assert cfg.get("den").activity_attribute is None
+    assert cfg.get("hall").activity_attribute is None
+    assert cfg.get("loft").activity_attribute is None
+    assert any("den: activity_attribute needs an occupancy_sensor" in m for m in messages)
+    assert any("hall: activity_attribute is empty" in m for m in messages)
+    assert not any("unknown option" in m for m in messages)
+
+
+def test_activity_value_is_text_or_none():
+    assert rooms.activity_value({"current_activity": "Cooking"}, "current_activity") == "Cooking"
+    assert rooms.activity_value({"current_activity": 3}, "current_activity") == "3"
+    assert rooms.activity_value({"current_activity": "  "}, "current_activity") is None
+    assert rooms.activity_value({"current_activity": None}, "current_activity") is None
+    assert rooms.activity_value({}, "current_activity") is None
+    assert rooms.activity_value(None, "current_activity") is None
+    assert rooms.activity_value({"current_activity": "x"}, None) is None

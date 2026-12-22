@@ -31,6 +31,9 @@
           "1": "mdi:account",
           "2": "mdi:account-multiple"
         }
+      },
+      "room_activity": {
+        "default": "mdi:run"
       }
     },
     "number": {

@@ -122,6 +122,9 @@
       },
       "wlan_clients": {
         "name": "Clients"
+      },
+      "room_activity": {
+        "name": "Activity"
       }
     },
     "image": {

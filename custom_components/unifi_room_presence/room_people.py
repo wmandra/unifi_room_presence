@@ -20,7 +20,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import DATA_ROOMS, DOMAIN, KIND_ROOM, MANUFACTURER
 from .hub import Hub
 from .occupants import Observation, occupants
-from .rooms import RoomsConfig
+from .rooms import RoomConfig, RoomsConfig
 
 
 def room_unique_id(area_id: str, kind: str) -> str:
@@ -222,11 +222,14 @@ def async_setup_room_entities(
     domain: str,
     kind: str,
     factory: Callable[[Hub, ar.AreaEntry], RoomEntity],
+    include: Callable[[RoomConfig], bool] | None = None,
 ) -> None:
     """Give each configured room that is an Area a device with an entity of a kind.
 
     Follows the configuration (after a reload) and the areas: a room appears
-    when its area exists, and goes when it is no longer configured.
+    when its area exists, and goes when it is no longer configured. With
+    ``include``, only the rooms it accepts get the entity (the entity of a room
+    that stops being accepted is removed).
     """
     added: set[str] = set()
     suffix = f"-{kind}"
@@ -237,6 +240,8 @@ def async_setup_room_entities(
         rooms: RoomsConfig = hass.data.get(DATA_ROOMS) or RoomsConfig({})
         wanted = {}
         for room in rooms:
+            if include is not None and not include(room):
+                continue
             area = areas.async_get_area_by_name(room.name)
             if area is not None:
                 wanted[area.id] = area
