@@ -251,3 +251,21 @@ def test_one_catch_all_per_radio():
     )
     assert parsed["hallway"].bands == (ap.Band(None, ("a",)), ap.Band(None, ("c",), "na", 0))
     assert len(messages) == 1
+
+
+def test_a_band_may_set_must_be_on_either_way_or_leave_it_out():
+    messages = []
+    parsed = ap.parse_access_points(
+        {"access_points": {"hallway": {"signal_bands": [
+            {"min": -49, "rooms": ["a"], "must_be_on": False},
+            {"min": -60, "rooms": ["b"], "must_be_on": "yes"},
+            {"min": -70, "rooms": ["c"], "must_be_on": "no"},
+            {"rooms": ["d"]},
+        ]}}},
+        messages.append,
+    )
+    assert [b.must_be_on for b in parsed["hallway"].bands] == [False, True, False, None]
+    assert messages == []
+    match = ap.match_band(parsed["hallway"], -45)
+    assert (match.rooms, match.must_be_on) == (("a",), False)
+    assert ap.match_band(parsed["hallway"], -90).must_be_on is None

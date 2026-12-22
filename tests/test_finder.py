@@ -85,7 +85,7 @@ access_points:
     signal_bands: [{rooms: [dining room]}]
   hall3: {signal_bands: [{rooms: [kitchen, dining room, den]}]}
 """)
-AREAS = {"hallway", "kitchen", "hall2", "hall4", "hall5", "hall6", "hall7", "hall8", "hall9", "zed", "wc", "closet", "attic", "dining", "hall3"}
+AREAS = {"hallway", "kitchen", "hall2", "hall4", "hall5", "hall6", "hall7", "hall8", "hall9", "zed", "wc", "closet", "attic", "dining", "hall3", "hall10"}
 
 
 def canonical(name):
@@ -724,3 +724,62 @@ def test_the_hold_never_brings_back_a_room_whose_sensor_is_off():
     )
     r = finder.place(ctx, "hallway", -45)
     assert r.room == "master bedroom" and r.basis != "bedroom"
+
+
+# A band's own must_be_on: a strong signal can place someone in a room whose occupancy sensor is off.
+def _band_ctx(bands, on=(), fallbacks=(), **kw):
+    ap = {"access_points": {"hall10": {"signal_bands": bands, "fallbacks": list(fallbacks)}}}
+    return replace(make(on=on, **kw), access_points=parse_access_points(ap))
+
+
+STRONG_BYPASS = [
+    {"min": -50, "rooms": ["hallway"], "must_be_on": False},
+    {"rooms": ["hallway"]},
+]
+
+
+def test_a_band_with_must_be_on_false_places_in_a_room_whose_sensor_is_off():
+    ctx = _band_ctx(STRONG_BYPASS)
+    r = finder.place(ctx, "hall10", -45)  # the hallway sensor is off and must_be_on is true for the room
+    assert (r.room, r.basis, r.confidence) == ("hallway", "single", 85)
+    # the weaker band has no bypass: the room still needs its sensor
+    r = finder.place(ctx, "hall10", -60)
+    assert r.room is None
+    r = finder.place(_band_ctx(STRONG_BYPASS, on={"hallway"}), "hall10", -60)
+    assert (r.room, r.basis) == ("hallway", "sensor")
+
+
+def test_the_band_penalty_lowers_the_confidence_of_a_bypassed_placement():
+    bands = [{"min": -50, "rooms": ["hallway"], "must_be_on": False, "penalty": 20}, {"rooms": ["hallway"]}]
+    r = finder.place(_band_ctx(bands), "hall10", -45)
+    assert (r.room, r.basis, r.confidence) == ("hallway", "single", 65)
+
+
+def test_must_be_on_true_on_a_band_forces_the_test_for_a_room_that_does_not_need_it():
+    bands = [{"rooms": ["kitchen"], "must_be_on": True}]
+    assert finder.place(_band_ctx(bands), "hall10", -45).room is None
+    r = finder.place(_band_ctx(bands, on={"kitchen"}), "hall10", -45)
+    assert (r.room, r.basis) == ("kitchen", "sensor")
+
+
+def test_a_bypassed_room_is_not_hard_evidence_among_several_rooms():
+    # hallway has no sensor reading, so it is only the first of the band's rooms, not a "hints" winner
+    bands = [{"rooms": ["den", "hallway"], "must_be_on": False}]
+    r = finder.place(_band_ctx(bands), "hall10", -45)
+    assert (r.room, r.basis) == ("den", "order")
+    r = finder.place(_band_ctx(bands, on={"hallway"}), "hall10", -45)
+    assert (r.room, r.basis) == ("hallway", "hints")  # the sensor is on: real evidence
+
+
+def test_a_band_bypass_does_not_reach_rooms_added_from_fallbacks():
+    bands = [{"rooms": [], "must_be_on": False}]  # an empty band decides before fallbacks
+    assert finder.place(_band_ctx(bands, fallbacks=["hallway"]), "hall10", -45).room is None
+    bands = [{"min": -30, "rooms": ["den"], "must_be_on": False}]  # too weak a signal for the band
+    r = finder.place(_band_ctx(bands, fallbacks=["hallway", "den"]), "hall10", -45)
+    assert (r.room, r.basis) == ("den", "fallback")  # the hallway fallback still needs its sensor
+
+
+def test_the_probe_keeps_a_person_in_a_bypassed_room_while_the_band_holds():
+    ctx = _band_ctx(STRONG_BYPASS)
+    assert finder.place(ctx, "hall10", -45, probe="hallway").room == "hallway"
+    assert finder.place(ctx, "hall10", -60, probe="hallway").room is None
